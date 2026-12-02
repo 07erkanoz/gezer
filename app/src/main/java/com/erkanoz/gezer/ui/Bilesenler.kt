@@ -1,5 +1,9 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.OfflinePin
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
@@ -126,6 +130,8 @@ class ArayuzDurumu {
     var koleksiyonaEkle by mutableStateOf<Sekme?>(null)
     /** Adres çubuğuna odaklan (Ctrl+L). Sayaç: her artışta bir kez. */
     var adreseOdaklan by mutableIntStateOf(0)
+    /** Açık QR penceresinin adresi. */
+    var qr by mutableStateOf<String?>(null)
 }
 
 @Composable
@@ -187,7 +193,12 @@ fun AdresCubugu(
     val adres = sekme?.adres.orEmpty()
     val guvenli = adres.startsWith("https://")
     val kilitli = sekme?.gizli == true && e.gizliKilitli
-    val kisa = if (kilitli) "Kilitli" else sekme?.alan?.ifBlank { gorunenAdres(adres) } ?: ""
+    val kisa = when {
+        kilitli -> "Kilitli"
+        adres.startsWith("file://") && adres.endsWith(".mht") ->
+            "Çevrimdışı · " + android.net.Uri.decode(adres.substringAfterLast('/')).removeSuffix(".mht")
+        else -> sekme?.alan?.ifBlank { gorunenAdres(adres) } ?: ""
+    }
 
     fun git(girdi: String = deger.text) {
         val hedef = girdiyiAdreseCevir(girdi)
@@ -260,6 +271,7 @@ fun AdresCubugu(
         if (odakli) {
             if (deger.text.isNotEmpty())
                 IkonDugme(Icons.Filled.Close, "Temizle", { deger = TextFieldValue("") }, boyut = 34.dp, renk = Renk.Soluk)
+            else IkonDugme(Icons.Filled.Mic, "Sesle ara", { e.sesliAra() }, boyut = 34.dp, renk = Renk.Soluk)
             // Yazarken öneriler (geçmiş ve yer imleri): ayrı pencerede, çubuğun ÜSTÜNDE.
             val yazilan = deger.text
             if (yazilan.isNotBlank() && yazilan != adres) {
@@ -644,10 +656,15 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
                     Kutucuk(Icons.Filled.Screenshot, "Görüntü", onClick = kapat { e.motor.ekranGoruntusu(s) })
                     Kutucuk(Icons.Filled.Print, "PDF", onClick = kapat { e.yazdir(s) })
                 }
+                satir {
+                    Kutucuk(Icons.Filled.OfflinePin, "Çevrimdışı", onClick = kapat { e.motor.cevrimdisiKaydet(s) })
+                    Kutucuk(Icons.Filled.QrCode2, "QR kod", onClick = kapat { ui.qr = s.adres })
+                    Kutucuk(Icons.Filled.Computer, "Masaüstü", secili = s.masaustu, onClick = kapat { e.motor.masaustuDegistir(s) })
+                    Kutucuk(Icons.Filled.Mic, "Sesle ara", onClick = kapat { e.sesliAra() })
+                }
             }
             androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
             satir {
-                if (sayfa && s != null) Kutucuk(Icons.Filled.Computer, "Masaüstü", secili = s.masaustu, onClick = kapat { e.motor.masaustuDegistir(s) })
                 Kutucuk(Icons.Filled.Fullscreen, if (e.tamEkranKipi) "Tam ekr. çık" else "Tam ekran", secili = e.tamEkranKipi,
                     onClick = kapat { e.tamEkranKipi = !e.tamEkranKipi })
                 if (e.genisEkran) Kutucuk(Icons.Filled.VerticalSplit, if (e.sekmeler.bolunmus) "Tek bölme" else "Yan yana", secili = e.sekmeler.bolunmus,
@@ -709,4 +726,33 @@ fun IleriDugmesi(e: MainActivity, boyut: Dp = 48.dp, zemin: Color = Color.Transp
 fun IndirmeDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 48.dp) {
     IkonDugme(Icons.Filled.Download, "İndirmeler", { ui.panel = Panel.INDIRMELER }, boyut = boyut,
         rozet = e.app.indirmeler.surenSayisi > 0)
+}
+
+
+/** Sayfanın QR kodu: başka telefonla okutup aynı sayfayı açmak için. */
+@Composable
+fun QrPenceresi(e: MainActivity, adres: String, kapat: () -> Unit) {
+    val resim = remember(adres) {
+        runCatching {
+            val m = com.google.zxing.qrcode.QRCodeWriter().encode(adres, com.google.zxing.BarcodeFormat.QR_CODE, 600, 600,
+                mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+            val b = android.graphics.Bitmap.createBitmap(m.width, m.height, android.graphics.Bitmap.Config.ARGB_8888)
+            for (x in 0 until m.width) for (y in 0 until m.height) b.setPixel(x, y, if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            b.asImageBitmap()
+        }.getOrNull()
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = kapat,
+        title = { Text("Sayfanın QR kodu") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (resim != null) androidx.compose.foundation.Image(resim, "QR kod", Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+                else Text("Adres QR koda sığmadı.", color = Renk.Soluk)
+                Text(gorunenAdres(adres), color = Renk.Soluk, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = kapat) { Text("Kapat") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { e.paylas(adres, ""); kapat() }) { Text("Bağlantıyı paylaş") } },
+    )
 }

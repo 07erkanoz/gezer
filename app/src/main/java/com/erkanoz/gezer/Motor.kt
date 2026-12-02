@@ -114,7 +114,9 @@ class Motor(
             displayZoomControls = false
             setSupportZoom(true)
             mediaPlaybackRequiresUserGesture = true
-            allowFileAccess = false
+            // Dosya erişimi yalnız İndirmeler'deki çevrimdışı sayfa (.mht) açan sekmede.
+            allowFileAccess = s.adres.startsWith("file://") && s.adres.endsWith(".mht") &&
+                s.adres.removePrefix("file://").startsWith(java.io.File(e.getExternalFilesDir(null), "Indirmeler").path)
             allowContentAccess = false
             userAgentString = if (s.masaustu) masaustuKimlik else kimlik
             if (s.gizli && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) cacheMode = WebSettings.LOAD_NO_CACHE
@@ -240,6 +242,29 @@ class Motor(
         wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         if (BuildConfig.DEBUG) android.util.Log.d("GezerHiz", listOf(WebViewFeature.BACK_FORWARD_CACHE, WebViewFeature.SPECULATIVE_LOADING,
             WebViewFeature.OFF_SCREEN_PRERASTER, WebViewFeature.PROFILE_URL_PREFETCH).joinToString { "$it=" + WebViewFeature.isFeatureSupported(it) })
+    }
+
+    /**
+     * Sayfayı çevrimdışı kaydet: tek dosyalık web arşivi (.mht), İndirmeler'e.
+     * İndirmeler'den açılınca Gezer'de, internetsiz açılır.
+     */
+    fun cevrimdisiKaydet(s: Sekme) {
+        val wv = s.webView ?: return
+        val gecici = java.io.File(e.cacheDir, "arsiv-${System.currentTimeMillis()}.mht")
+        wv.saveWebArchive(gecici.path, false) { yol ->
+            if (yol == null) { e.bildir("Bu sayfa kaydedilemedi."); return@saveWebArchive }
+            e.lifecycleScope.launch {
+                val ad = s.gorunenBaslik.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(80).ifBlank { "sayfa" } + ".mht"
+                val i = app.indirmeler.yerelEkle(ad, "multipart/related", s.adres) { f -> java.io.File(yol).copyTo(f, overwrite = true) }
+                java.io.File(yol).delete()
+                e.bildir(if (i != null) "Çevrimdışı kaydedildi: İndirmeler" else "Kaydedilemedi.")
+            }
+        }
+    }
+
+    /** İndirmeler'deki çevrimdışı sayfa (.mht): yalnız bu dosya için dosya erişimi açık yeni sekmede. */
+    fun arsivAc(dosya: java.io.File) {
+        sekmeler.yeni(android.net.Uri.fromFile(dosya).toString())
     }
 
     private var onYuklenen: String? = null

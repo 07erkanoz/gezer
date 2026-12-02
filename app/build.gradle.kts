@@ -75,6 +75,7 @@ dependencies {
     implementation("androidx.window:window:1.5.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.9")
+    implementation("com.google.zxing:core:3.5.3") // sayfanın QR kodu
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

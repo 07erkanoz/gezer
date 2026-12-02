@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.DropdownMenuItem
@@ -606,7 +607,8 @@ private fun IndirmeSatiri(e: MainActivity, i: Indirme) {
                 Durum.SURUYOR -> { d("Duraklat") { y.duraklat(i) }; d("İptal") { y.iptal(i) } }
                 Durum.DURAKLADI, Durum.HATA -> { d("Sürdür") { y.surdur(i) }; d("İptal") { y.iptal(i) } }
                 Durum.BITTI -> {
-                    d("Aç") { e.disariAc(y.acmaNiyeti(i)) }
+                    if (i.uzanti.equals("mht", true)) d("Aç") { e.motor.arsivAc(y.dosya(i)); e.ui.panel = Panel.YOK }
+                    else d("Aç") { e.disariAc(y.acmaNiyeti(i)) }
                     d("Paylaş") { e.disariAc(y.paylasmaNiyeti(i)) }
                     d("Telefona kopyala") {
                         e.bildir(if (y.ortakKlasoreKopyala(i)) "İndirilenler/Gezer klasörüne kopyalandı." else "Kopyalanamadı.")
@@ -983,6 +985,7 @@ private fun AramaKutusu(e: MainActivity, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Icon(Icons.Filled.Search, null, tint = Renk.Soluk, modifier = Modifier.size(22.dp))
         Text("Ara veya adres yaz", color = Renk.Soluk, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        IkonDugme(Icons.Filled.Mic, "Sesle ara", { e.sesliAra() }, boyut = 44.dp, renk = Renk.Soluk)
     }
 }
 

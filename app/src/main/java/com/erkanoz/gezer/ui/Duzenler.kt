@@ -198,6 +198,7 @@ fun TarayiciEkrani(e: MainActivity) {
             }
         }
         if (panelAcik) UstKatman({ ui.panel = Panel.YOK }) { PanelKatmani(e, ui, genis && !masa) }
+        ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
     }
 }
 

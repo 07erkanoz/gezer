@@ -271,6 +271,24 @@ class MainActivity : FragmentActivity() {
         s.disaridan = i?.action == Intent.ACTION_VIEW && i.getStringExtra(android.provider.Browser.EXTRA_APPLICATION_ID) != packageName
     }
 
+    private val sesTanima = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val metin = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (r.resultCode != RESULT_OK || metin.isNullOrBlank()) return@registerForActivityResult
+        val adres = girdiyiAdreseCevir(metin)
+        val su = sekmeler.odakta
+        if (su != null && !su.gizli) sekmeler.ac(su, adres) else sekmeler.yeni(adres)
+    }
+
+    /** Sesle arama: telefonun konuşma tanıma ekranı (Türkçe). Söylenen adres gibiyse açılır, değilse aranır. */
+    fun sesliAra() {
+        val niyet = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Ne aramak istersin?")
+        kilitAtla = true
+        runCatching { sesTanima.launch(niyet) }.onFailure { bildir("Bu telefonda konuşma tanıma yok.") }
+    }
+
     /** Gezer varsayılan tarayıcı mı. */
     fun varsayilanMi(): Boolean = getSystemService(android.app.role.RoleManager::class.java)
         ?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
