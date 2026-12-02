@@ -297,6 +297,10 @@ class Motor(
             sekmeler.kaydet() // uygulama aniden kapansa da sekmeler kaybolmasın
             view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) s.baslik = it }
             if (!s.gizli) app.gecmis.ekle(url, view.title)
+            if (!s.gizli && url.startsWith("http")) view.evaluateJavascript(com.erkanoz.gezer.ikon.Ikonlar.BETIK) { j ->
+                val d = runCatching { org.json.JSONArray(j) }.getOrNull()
+                app.ikonlar.sayfadan(url, if (d == null) emptyList() else (0 until d.length()).map { d.getString(it) })
+            }
             vurgulariUygula(view, url)
             durumuGuncelle(view, s)
         }
@@ -350,6 +354,12 @@ class Motor(
     // ── SAYFA PENCERELERİ ────────────────────────────────────────────────────
 
     private inner class KromIstemci : WebChromeClient() {
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            val s = sekmeler.bul(view) ?: return
+            val adres = view.url ?: return
+            if (icon != null && !s.gizli && adres.startsWith("http")) app.ikonlar.webViewIkonu(adres, icon)
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             sekmeler.bul(view)?.ilerleme = newProgress
         }

@@ -727,8 +727,10 @@ private fun ColumnScope.YerImleriPaneli(e: MainActivity, ui: ArayuzDurumu) {
                         .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Renk.Panel2), contentAlignment = Alignment.Center) {
-                        Text(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontWeight = FontWeight.Bold)
+                    val ikon = e.app.ikonlar.ikon(im.adres)
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
+                        if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(24.dp))
+                        else Text(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontWeight = FontWeight.Bold)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(im.baslik, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -777,10 +779,12 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         imler.forEach { im ->
+                            androidx.compose.runtime.LaunchedEffect(im.adres) { e.app.ikonlar.siteIcin(im.adres) }
                             HizliErisim(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", im.baslik.ifBlank { alanAdi(im.adres) },
                                 Modifier.weight(1f),
                                 onClick = { e.sekmeler.ac(sekme, im.adres) },
-                                onLongClick = { e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
+                                onLongClick = { e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") },
+                                ikon = e.app.ikonlar.ikon(im.adres))
                         }
                         HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { kisayolEkle = true }, onLongClick = null)
                         repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
@@ -815,6 +819,7 @@ private fun KisayolPenceresi(e: MainActivity, kapat: () -> Unit) {
     val hedef = girdiyiAdreseCevir(adres).takeIf { adres.isNotBlank() && !adres.trim().contains(' ') }
     fun kaydet(a: String, b: String) {
         yi.ekle(b.trim().ifBlank { alanAdi(a).removePrefix("www.") }, a)
+        e.app.ikonlar.siteIcin(a)
         kapat()
     }
     AlertDialog(
@@ -866,14 +871,18 @@ private fun GizliBaslangic(modifier: Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
+private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)?,
+                        ikon: androidx.compose.ui.graphics.ImageBitmap? = null) {
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(Renk.Panel2), contentAlignment = Alignment.Center) {
-            Text(harf, color = Renk.Yazi, fontSize = if (harf == "+") 26.sp else 20.sp, fontWeight = FontWeight.Medium)
+        // Simge varsa beyaz zeminde (koyu logolar da seçilsin), yoksa baş harf.
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
+            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
+            else Text(harf, color = Renk.Yazi, fontSize = if (harf == "+") 26.sp else 20.sp, fontWeight = FontWeight.Medium)
         }
         Text(ad, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
     }
