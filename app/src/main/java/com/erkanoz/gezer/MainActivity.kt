@@ -56,6 +56,7 @@ class MainActivity : FragmentActivity() {
         get() = _tamEkran
         set(deger) {
             _tamEkran = deger
+            cubukGizli = deger
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (deger) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())

@@ -85,6 +85,9 @@ class Motor(
     private val bilinen = mutableMapOf<String, String>()
     private fun hesap(koken: String, kullanici: String) = "$koken\u0000$kullanici"
 
+    /** Son dokunuşun başladığı yükseklik (aşağı çekişi ölçmek için). */
+    private var basY = 0f
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun kur(s: Sekme): WebView {
         // WebView sitelere "prefers-color-scheme"i bağlamın temasından (isLightTheme) bildirir.
@@ -136,7 +139,9 @@ class Motor(
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
             when (olay.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { e.parmakBasili = true; sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) } }
+                MotionEvent.ACTION_DOWN -> { e.parmakBasili = true; basY = olay.y; sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) } }
+                // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
+                MotionEvent.ACTION_MOVE -> if (e.cubukGizli && olay.y - basY > 56 * wv.resources.displayMetrics.density) e.cubukGizli = false
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis() }
             }
             false

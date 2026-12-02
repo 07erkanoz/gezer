@@ -143,7 +143,9 @@ fun TarayiciEkrani(e: MainActivity) {
     val gizliEkranda = listOfNotNull(y.etkin, if (genis && !masa) y.yan else null).any { it.gizli }
     val anaPalet = LocalPalet.current
     // Yeni sekmede şerit hiç gizlenmez (kaydırılacak sayfa yok).
-    val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || e.tamEkranKipi
+    // Tam ekranda da şerit kaydırmaya uyar: girişte gizlenir, yukarı çekince ya da geri tuşuyla döner
+    // (yoksa "Tam ekrandan çık" düğmesi de gizli menüde kalır, çıkılamaz).
+    val gizli = e.cubukGizli && odakta?.baslangicSayfasi != true && !masa
     // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
     // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
     // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
