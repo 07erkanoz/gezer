@@ -1,5 +1,9 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.focus.focusRequester
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -234,6 +238,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "${e.app.engelleyici.sayi} reklam ağı ve izleyici. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
         AnahtarSatiri("Gizli sekmeleri kilitle",
             "Uygulamadan çıkıp dönünce gizli sekmeler parmak izi ya da ekran kilidiyle açılır.", a.gizliKilit) { a.gizliKilitSec(it) }
+        GuncellemeBolumu(e)
         Text("Kullanılmayan sekmeleri arşivle", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 6.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel2).padding(4.dp),
@@ -757,7 +762,9 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
     if (sekme.gizli) { GizliBaslangic(modifier); return }
     var metin by remember(sekme.id) { mutableStateOf("") }
     var kisayolEkle by remember { mutableStateOf(false) }
+    var duzenlenen by remember { mutableStateOf<com.erkanoz.gezer.yerimi.YerImi?>(null) }
     if (kisayolEkle) KisayolPenceresi(e) { kisayolEkle = false }
+    duzenlenen?.let { im -> KisayolPenceresi(e, duzenlenecek = im) { duzenlenen = null } }
     val kokte = LocalDuvarKokte.current
     Box(modifier.background(if (kokte) androidx.compose.ui.graphics.Color.Transparent else Renk.Murekkep)) {
         if (!kokte && a.duvarVar) DuvarKagidi(a, Modifier.fillMaxSize())
@@ -772,6 +779,8 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                 ) {
                     // Arama alttaki şeritten yapılır (Safari gibi); burada yalnız kısayollar.
                     Spacer(Modifier.height(ustBosluk))
+                    e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(bottom = 16.dp)) }
+                    SikSiteOnerisi(e, Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(bottom = 16.dp))
                     val imler = e.app.yerImleri.liste.take(sutun * 3 - 1)
                     FlowRow(
                         Modifier.widthIn(max = 640.dp).fillMaxWidth(),
@@ -780,11 +789,22 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                     ) {
                         imler.forEach { im ->
                             androidx.compose.runtime.LaunchedEffect(im.adres) { e.app.ikonlar.siteIcin(im.adres) }
-                            HizliErisim(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", im.baslik.ifBlank { alanAdi(im.adres) },
-                                Modifier.weight(1f),
-                                onClick = { e.sekmeler.ac(sekme, im.adres) },
-                                onLongClick = { e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") },
-                                ikon = e.app.ikonlar.ikon(im.adres))
+                            var menu by remember { mutableStateOf(false) }
+                            Box(Modifier.weight(1f)) {
+                                HizliErisim(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", im.baslik.ifBlank { alanAdi(im.adres) },
+                                    Modifier.fillMaxWidth(),
+                                    onClick = { e.sekmeler.ac(sekme, im.adres) },
+                                    onLongClick = { menu = true },
+                                    ikon = e.app.ikonlar.ikon(im.adres))
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Yeni sekmede aç") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                        onClick = { menu = false; e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
+                                    DropdownMenuItem(text = { Text("Düzenle") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                        onClick = { menu = false; duzenlenen = im })
+                                    DropdownMenuItem(text = { Text("Sil") }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                        onClick = { menu = false; e.app.yerImleri.cikar(im.adres); e.bildir("${im.baslik.ifBlank { alanAdi(im.adres) }} kaldırıldı") })
+                                }
+                            }
                         }
                         HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { kisayolEkle = true }, onLongClick = null)
                         repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
@@ -799,57 +819,150 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
 }
 
 /**
- * Yeni sekmedeki "+": kısayol ekler (yer imi olarak). Adres yazılır ya da
- * son gezilen sitelerden biri seçilir; ad boşsa sitenin adı kullanılır.
+ * Yeni sekmedeki "+": kısayol ekler (yer imi olarak). Adres yazılır ya da açık
+ * sekmelerden / son gezilenlerden biri seçilir; ad boşsa sitenin adı kullanılır.
+ * `duzenlenecek` verilirse aynı pencere düzenleme için açılır.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KisayolPenceresi(e: MainActivity, kapat: () -> Unit) {
+private fun KisayolPenceresi(e: MainActivity, duzenlenecek: com.erkanoz.gezer.yerimi.YerImi? = null, kapat: () -> Unit) {
     val yi = e.app.yerImleri
-    var adres by remember { mutableStateOf("") }
-    var ad by remember { mutableStateOf("") }
+    var adres by remember { mutableStateOf(duzenlenecek?.adres?.removePrefix("https://")?.removeSuffix("/").orEmpty()) }
+    var ad by remember { mutableStateOf(duzenlenecek?.baslik.orEmpty()) }
     val odak = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); runCatching { odak.requestFocus() } }
+    fun ekliDegil(a: String) = yi.liste.none { alanAdi(it.adres) == alanAdi(a) && it.adres.trimEnd('/') == a.trimEnd('/') }
+    // Açık sekmeler: tam sayfa adresiyle (ör. bir dava sayfası), başlığıyla.
+    val acikSekmeler = remember {
+        e.sekmeler.sekmeler.filter { !it.gizli && it.adres.startsWith("http") }
+            .distinctBy { it.adres }.filter { ekliDegil(it.adres) }.take(6)
+    }
     val oneriler = remember {
         e.app.gecmis.liste.asSequence()
             .distinctBy { alanAdi(it.adres) }
             .filter { k -> alanAdi(k.adres).isNotBlank() && yi.liste.none { alanAdi(it.adres) == alanAdi(k.adres) } }
+            .filter { k -> acikSekmeler.none { alanAdi(it.adres) == alanAdi(k.adres) } }
             .take(6).toList()
     }
     val hedef = girdiyiAdreseCevir(adres).takeIf { adres.isNotBlank() && !adres.trim().contains(' ') }
     fun kaydet(a: String, b: String) {
-        yi.ekle(b.trim().ifBlank { alanAdi(a).removePrefix("www.") }, a)
+        val baslik = b.trim().ifBlank { alanAdi(a).removePrefix("www.") }
+        if (duzenlenecek != null) yi.duzenle(duzenlenecek.adres, baslik, a) else yi.ekle(baslik, a)
         e.app.ikonlar.siteIcin(a)
         kapat()
     }
+    @Composable
+    fun cip(metin: String, eylem: () -> Unit) = Text(metin, color = Renk.Yazi, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(50)).background(Renk.Panel2).clickable(onClick = eylem)
+            .padding(horizontal = 12.dp, vertical = 7.dp))
     AlertDialog(
         onDismissRequest = kapat,
-        title = { Text("Kısayol ekle") },
+        title = { Text(if (duzenlenecek != null) "Kısayolu düzenle" else "Kısayol ekle") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 androidx.compose.material3.OutlinedTextField(value = adres, onValueChange = { adres = it.take(500) }, singleLine = true,
                     label = { Text("Adres") }, placeholder = { Text("ör. mevzuat.gov.tr") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().focusRequester(odak))
                 androidx.compose.material3.OutlinedTextField(value = ad, onValueChange = { ad = it.take(40) }, singleLine = true,
                     label = { Text("Ad (isteğe bağlı)") }, modifier = Modifier.fillMaxWidth())
-                if (oneriler.isNotEmpty()) {
+                if (duzenlenecek == null && acikSekmeler.isNotEmpty()) {
+                    Text("Açık sekmeler", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        acikSekmeler.forEach { s ->
+                            // Başlık yüklenmemişse (geri yüklenen sekme) adresin yolu da görünsün: iki Google araması karışmasın.
+                            val etiket = s.baslik.ifBlank { gorunenAdres(s.adres) }
+                            cip(etiket) { kaydet(s.adres, ad.ifBlank { s.baslik.ifBlank { alanAdi(s.adres) } }) }
+                        }
+                    }
+                }
+                if (duzenlenecek == null && oneriler.isNotEmpty()) {
                     Text("Son gezilenler", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         oneriler.forEach { k ->
                             val site = alanAdi(k.adres).removePrefix("www.")
-                            Text(site, color = Renk.Yazi, fontSize = 13.sp, maxLines = 1,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(Renk.Panel2)
-                                    .clickable { kaydet("https://" + alanAdi(k.adres) + "/", ad.ifBlank { site }) }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp))
+                            cip(site) { kaydet("https://" + android.net.Uri.parse(k.adres).host + "/", ad.ifBlank { site }) }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { hedef?.let { kaydet(it, ad) } }, enabled = hedef != null) { Text("Ekle") } },
+        confirmButton = { TextButton(onClick = { hedef?.let { kaydet(it, ad) } }, enabled = hedef != null) { Text(if (duzenlenecek != null) "Kaydet" else "Ekle") } },
         dismissButton = { TextButton(onClick = kapat) { Text("Vazgeç") } },
     )
+}
+
+/**
+ * Sık girilen ama kısayolu olmayan site için tek satırlık öneri. "Hayır" denen
+ * site bir daha önerilmez; aynı anda yalnız bir öneri gösterilir.
+ */
+@Composable
+private fun SikSiteOnerisi(e: MainActivity, modifier: Modifier) {
+    val yi = e.app.yerImleri
+    val a = e.app.ayarlar
+    var reddedilen by remember { mutableStateOf(0) }
+    val oneri = remember(yi.liste.size, reddedilen) {
+        e.app.gecmis.sikGirilenler().firstOrNull { k ->
+            val alan = alanAdi(k.adres)
+            !a.oneriReddedildi(alan) && yi.liste.none { alanAdi(it.adres) == alan }
+        }
+    } ?: return
+    val alan = alanAdi(oneri.adres)
+    androidx.compose.runtime.LaunchedEffect(alan) { e.app.ikonlar.siteIcin(oneri.adres) }
+    Row(modifier.clip(RoundedCornerShape(18.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val ikon = e.app.ikonlar.ikon(oneri.adres)
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
+            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(24.dp))
+            else Text(alan.firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(alan, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Sık giriyorsun. Kısayol olsun mu?", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+        }
+        TextButton(onClick = { a.oneriReddet(alan); reddedilen++ }) { Text("Hayır", color = Renk.Soluk) }
+        TextButton(onClick = { yi.ekle(alan, oneri.adres) }) { Text("Ekle", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** Ayarlar › Güncelleme: sürüm, elle denetle, otomatik denetim anahtarı. */
+@Composable
+private fun GuncellemeBolumu(e: MainActivity) {
+    val g = e.guncelleyici
+    val a = e.app.ayarlar
+    var sonuc by remember { mutableStateOf<String?>(null) }
+    Text("Güncelleme", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Gezer ${com.erkanoz.gezer.BuildConfig.VERSION_NAME}" + if (com.erkanoz.gezer.BuildConfig.DEBUG) " (geliştirme)" else "",
+                color = Renk.Yazi, fontSize = 15.sp)
+            Text(g.durum ?: sonuc ?: "Sürümler github.com/${com.erkanoz.gezer.guncelleme.Guncelleyici.DEPO} adresinden gelir.",
+                color = Renk.Soluk, fontSize = 12.sp)
+        }
+        val y = g.yeni
+        if (y != null && !com.erkanoz.gezer.BuildConfig.DEBUG)
+            TextButton(onClick = { g.kur(e) }, enabled = !g.calisiyor) { Text("${y.surum} kur", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+        else TextButton(onClick = { g.denetle(elle = true) { sonuc = it } }, enabled = !g.calisiyor) { Text("Denetle", color = Renk.Yazi) }
+    }
+    AnahtarSatiri("Güncellemeleri kendiliğinden denetle",
+        "Günde en çok bir kez GitHub'a yeni sürüm sorulur; yeni sürüm varsa yeni sekmede haber verilir. Kurmak için onayın gerekir.",
+        a.guncellemeDenetle) { a.guncellemeDenetleSec(it) }
+}
+
+/** Yeni sürüm hazır: yeni sekmede tek satır. */
+@Composable
+private fun GuncellemeKarti(e: MainActivity, s: com.erkanoz.gezer.guncelleme.Surum, modifier: Modifier) {
+    val g = e.guncelleyici
+    Row(modifier.clip(RoundedCornerShape(18.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Filled.SystemUpdate, null, tint = Renk.Yazi, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Gezer ${s.surum} hazır", color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(g.durum ?: "Şu an ${com.erkanoz.gezer.BuildConfig.VERSION_NAME}", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+        }
+        TextButton(onClick = { g.kur(e) }, enabled = !g.calisiyor) { Text("Güncelle", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+    }
 }
 
 /** Gizli sekmenin boş sayfası: ne olduğunu kısaca anlatır. */

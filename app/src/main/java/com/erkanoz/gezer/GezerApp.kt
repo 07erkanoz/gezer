@@ -15,6 +15,7 @@ class GezerApp : Application() {
     val koleksiyonlar by lazy { com.erkanoz.gezer.koleksiyon.Koleksiyonlar(this) }
     val izinler by lazy { com.erkanoz.gezer.izin.SiteIzinleri(this) }
     val gecmis by lazy { com.erkanoz.gezer.gecmis.Gecmis(this) }
+    val guncelleyici by lazy { com.erkanoz.gezer.guncelleme.Guncelleyici(this) }
     val ikonlar by lazy { com.erkanoz.gezer.ikon.Ikonlar(this) }
     val engelleyici by lazy { com.erkanoz.gezer.engel.Engelleyici(this) }
 }

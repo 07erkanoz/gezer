@@ -33,6 +33,15 @@ class Ikonlar(ctx: Context) {
         private const val YETERLI = 96
         private const val EN_BUYUK = 192
         private const val SINIR = 512 * 1024
+        /**
+         * Yalnız SVG simgesi olan siteler (Android SVG çözemez): simgeyi sayfanın
+         * içinde 192 px tuvale çizip PNG olarak `window.__gezerIkon`a koyar.
+         * Başka kökenden gelen SVG tuvali kirletir; o zaman sessizce vazgeçer.
+         */
+        const val SVG_BETIK = "(function(){var l=document.querySelector('link[rel~=\"icon\"][type=\"image/svg+xml\"],link[rel~=\"icon\"][href*=\".svg\"]');" +
+            "if(!l)return 0;var i=new Image();i.onload=function(){try{var c=document.createElement('canvas');c.width=c.height=192;" +
+            "c.getContext('2d').drawImage(i,0,0,192,192);window.__gezerIkon=c.toDataURL('image/png');}catch(e){}};i.src=l.href;return 1;})()"
+
         /** Sayfadaki simge bağlantıları, büyükten küçüğe. */
         const val BETIK = "(function(){var l=[];document.querySelectorAll('link[rel]').forEach(function(e){" +
             "var r=(e.getAttribute('rel')||'').toLowerCase();if(r.indexOf('icon')<0||!e.href)return;" +
@@ -57,6 +66,23 @@ class Ikonlar(ctx: Context) {
     private fun yeterli(alan: String): Boolean {
         if (alan !in boyut) ikon("https://$alan/")
         return (boyut[alan] ?: 0) >= YETERLI
+    }
+
+    /** SVG'den çizilmiş simge (data:image/png;base64,...). */
+    fun svgden(adres: String, veri: String) {
+        val alan = alanAdi(adres).ifBlank { return }
+        if ((boyut[alan] ?: 0) >= EN_BUYUK) return
+        val b = runCatching {
+            val bayt = android.util.Base64.decode(veri.substringAfter("base64,"), android.util.Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bayt, 0, bayt.size)
+        }.getOrNull() ?: return
+        if (b.width > (boyut[alan] ?: 0)) kaydet(alan, b)
+    }
+
+    /** Bu site için daha iyi simge aranmalı mı (SVG denemesi için). */
+    fun eksik(adres: String): Boolean {
+        val alan = alanAdi(adres).ifBlank { return false }
+        return !yeterli(alan)
     }
 
     /** WebView'in verdiği simge: daha iyisi yoksa geçici olarak kullanılır. */

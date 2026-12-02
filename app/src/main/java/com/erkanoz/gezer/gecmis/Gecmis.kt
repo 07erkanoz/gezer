@@ -67,6 +67,21 @@ class Gecmis(ctx: Context) {
         yaz()
     }
 
+    /**
+     * Kısayol önerisi: son 14 günde en az 3 ayrı günde, toplam en az 5 kez
+     * açılan siteler (en sık önce). Kökeni (https://alan/) ve son başlığı döner.
+     */
+    fun sikGirilenler(): List<GecmisKaydi> {
+        val simdi = System.currentTimeMillis()
+        val gun = 24 * 3600_000L
+        val gruplar = liste.asSequence().filter { simdi - it.zaman < 14 * gun }
+            .groupBy { runCatching { android.net.Uri.parse(it.adres).host }.getOrNull().orEmpty() }
+        return gruplar.filterKeys { it.isNotBlank() }
+            .filter { (_, k) -> k.size >= 5 && k.map { it.zaman / gun }.distinct().size >= 3 }
+            .entries.sortedByDescending { it.value.size }
+            .map { (host, k) -> GecmisKaydi("https://$host/", k.first().baslik, k.first().zaman) }
+    }
+
     /** Adres çubuğu önerisi: adres ya da başlıkta geçen, en sık ziyaret edilen önce. */
     fun ara(metin: String, kac: Int): List<GecmisKaydi> {
         val m = metin.trim()

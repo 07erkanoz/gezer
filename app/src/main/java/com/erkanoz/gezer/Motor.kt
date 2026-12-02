@@ -301,6 +301,16 @@ class Motor(
                 val d = runCatching { org.json.JSONArray(j) }.getOrNull()
                 app.ikonlar.sayfadan(url, if (d == null) emptyList() else (0 until d.length()).map { d.getString(it) })
             }
+            if (!s.gizli && url.startsWith("http") && app.ikonlar.eksik(url)) view.evaluateJavascript(com.erkanoz.gezer.ikon.Ikonlar.SVG_BETIK) { r ->
+                if (r != "1") return@evaluateJavascript
+                view.postDelayed({
+                    if (view.url?.let { alanAdi(it) } != alanAdi(url)) return@postDelayed
+                    view.evaluateJavascript("window.__gezerIkon||''") { j ->
+                        val v = runCatching { org.json.JSONTokener(j).nextValue() as? String }.getOrNull().orEmpty()
+                        if (v.startsWith("data:image/png")) app.ikonlar.svgden(url, v)
+                    }
+                }, 1500)
+            }
             vurgulariUygula(view, url)
             durumuGuncelle(view, s)
         }

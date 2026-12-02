@@ -161,6 +161,9 @@ class MainActivity : FragmentActivity() {
     /** Arayüz durumu (açık panel, sürüklenen sekme). Etkinlik ömrü boyunca tek. */
     val ui = com.erkanoz.gezer.ui.ArayuzDurumu()
 
+    /** GitHub'dan sürüm denetimi ve kurulum. */
+    val guncelleyici get() = app.guncelleyici
+
     /** Koyu tema etkin mi (WebView'ler sayfaları buna göre koyulaştırır). */
     var koyuTema = false
         private set
@@ -223,6 +226,7 @@ class MainActivity : FragmentActivity() {
         sekmeler.gizlilerBitti = { motor.gizliVeriyiSil(); gizliKilitli = false }
         // Gizli sekmeler diske yazılmaz; uygulama onlar açıkken kapandıysa kalan gizli oturum verisi şimdi silinir.
         motor.gizliVeriyiSil(acilis = true)
+        guncelleyici.gerekirseDenetle(app.ayarlar.guncellemeDenetle)
         sekmeler.geriYukle()
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
         niyetIsle(intent)

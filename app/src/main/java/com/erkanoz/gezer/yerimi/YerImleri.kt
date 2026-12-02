@@ -28,6 +28,26 @@ class YerImleri(ctx: Context) {
                 liste.add(YerImi(o.getString("baslik"), o.getString("adres"), o.optString("klasor")))
             }
         }
+        // İlk açılışta (güncellemeyle gelenlere de bir kez) hazır kısayollar.
+        val t = ctx.getSharedPreferences("gezer", Context.MODE_PRIVATE)
+        if (!t.getBoolean("hazirKisayollar1", false)) {
+            HAZIR.reversed().forEach { (b, a) -> if (!kayitli(a)) liste.add(0, YerImi(b, a)) }
+            yaz()
+            t.edit().putBoolean("hazirKisayollar1", true).apply()
+        }
+    }
+
+    companion object {
+        val HAZIR = listOf("LifeOS" to "https://lifeos.com.tr/", "Kira Tahsil" to "https://kiratahsil.com/")
+    }
+
+    /** Kısayolu düzenle: ad ve adres değişebilir, yeri aynı kalır. */
+    fun duzenle(eskiAdres: String, baslik: String, adres: String) {
+        val i = liste.indexOfFirst { it.adres == eskiAdres }
+        if (i < 0 || !adres.startsWith("http")) return
+        if (adres != eskiAdres && kayitli(adres)) return
+        liste[i] = liste[i].copy(baslik = baslik.ifBlank { adres }, adres = adres)
+        yaz()
     }
 
     fun kayitli(adres: String) = liste.any { it.adres == adres }
