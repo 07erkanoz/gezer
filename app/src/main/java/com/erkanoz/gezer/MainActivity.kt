@@ -1,0 +1,405 @@
+package com.erkanoz.gezer
+
+import android.app.SearchManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.KeyEvent as K
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import com.erkanoz.gezer.sekme.SekmeYoneticisi
+import com.erkanoz.gezer.ui.GezerTema
+import com.erkanoz.gezer.ui.TarayiciEkrani
+import com.erkanoz.gezer.uyap.UyapKoprusu
+import kotlinx.coroutines.launch
+
+class MainActivity : FragmentActivity() {
+    companion object { const val INDIRMELERI_AC = "com.erkanoz.gezer.INDIRMELER" }
+
+    lateinit var app: GezerApp
+    lateinit var sekmeler: SekmeYoneticisi
+    lateinit var motor: Motor
+    lateinit var uyap: UyapKoprusu
+
+    /** Telefonun katlama durumu (kapalıyken yok). */
+    var katlama by mutableStateOf<FoldingFeature?>(null)
+        private set
+    /** Bileşenler düzeni seçerken günceller; UYAP ve açılır pencereler okur. */
+    var genisEkran = false
+
+    /** Sayfa aşağı kaydırılınca tarayıcı çubukları gizlenir, yukarı kaydırılınca döner. */
+    var cubukGizli by mutableStateOf(false)
+
+    /** Tam ekran: durum/gezinme çubukları ve tarayıcı çubukları gizli. */
+    private var _tamEkran by mutableStateOf(false)
+    var tamEkranKipi: Boolean
+        get() = _tamEkran
+        set(deger) {
+            _tamEkran = deger
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (deger) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+
+    /**
+     * Kaydırma tam ekranı: şerit gizlenince Android'in durum ve gezinme
+     * çubukları da gizlenir; sayfa bütün ekranı kullanır.
+     */
+    fun sistemCubuklari(gizle: Boolean) {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (gizle) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    /** WebView kaydırma olayı. `y`: sayfanın üstünden uzaklık. */
+    fun kaydirildi(dy: Int, y: Int) {
+        when {
+            y <= 8 -> cubukGizli = false
+            dy > 14 -> cubukGizli = true
+            dy < -14 -> cubukGizli = false
+        }
+    }
+
+    /** Gizli sekmeler kilitli: uygulamaya dönünce parmak izi / ekran kilidi ister. */
+    var gizliKilitli by mutableStateOf(false)
+
+    /** Gizli sekme ekrandayken ekran görüntüsü ve son uygulamalar önizlemesi kapalı. */
+    fun gizliGorunur(gorunur: Boolean) {
+        setRecentsScreenshotEnabled(!sekmeler.gizliVar)
+        // Geliştirme sürümünde test ekran görüntüleri alınabilsin.
+        if (gorunur && !BuildConfig.DEBUG) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** Parmak izi ya da ekran kilidiyle doğrula. Ekran kilidi yoksa doğrudan geçer. */
+    fun kimlikDogrula(neden: String, basarili: () -> Unit) {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km?.isDeviceSecure != true) { basarili(); return }
+        kilitAtla = true
+        androidx.biometric.BiometricPrompt(this, androidx.core.content.ContextCompat.getMainExecutor(this),
+            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) = basarili()
+            }).authenticate(androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Gezer").setSubtitle(neden)
+                .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .build())
+    }
+
+    /** Yazdır ya da PDF olarak kaydet (Android'in yazdırma ekranı "PDF olarak kaydet" sunar). */
+    fun yazdir(s: com.erkanoz.gezer.sekme.Sekme) {
+        val wv = s.webView ?: return
+        val ad = s.gorunenBaslik.replace(Regex("[\\\\/:*?\"<>|]"), " ").take(80).ifBlank { "Gezer" }
+        kilitAtla = true
+        getSystemService(android.print.PrintManager::class.java)
+            .print(ad, wv.createPrintDocumentAdapter(ad), android.print.PrintAttributes.Builder().build())
+    }
+
+    private var izinSonucu: ((Map<String, Boolean>) -> Unit)? = null
+    private val androidIzni = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { sonuc ->
+        izinSonucu?.invoke(sonuc)
+        izinSonucu = null
+    }
+
+    /** Android çalışma zamanı izni (kamera, mikrofon, konum, bildirim). */
+    fun androidIzniIste(izinler: Array<String>, sonuc: (Map<String, Boolean>) -> Unit) {
+        izinSonucu?.invoke(emptyMap())
+        izinSonucu = sonuc
+        kilitAtla = true
+        androidIzni.launch(izinler)
+    }
+
+    fun metinPaylas(metin: String, baslik: String) {
+        kilitAtla = true
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, metin).putExtra(Intent.EXTRA_SUBJECT, baslik), null))
+    }
+
+    private var tamEkranGorunum: View? = null
+    private var tamEkranGeri: WebChromeClient.CustomViewCallback? = null
+
+    private val dosyaSecimi = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        motor.dosyaSecildi(it.resultCode, it.data)
+    }
+
+    /** Arayüz durumu (açık panel, sürüklenen sekme). Etkinlik ömrü boyunca tek. */
+    val ui = com.erkanoz.gezer.ui.ArayuzDurumu()
+
+    /** Koyu tema etkin mi (WebView'ler sayfaları buna göre koyulaştırır). */
+    var koyuTema = false
+        private set
+
+    private val duvarResmi = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@registerForActivityResult
+        lifecycleScope.launch { if (!app.ayarlar.resimYukle(uri)) bildir("Resim açılamadı.") }
+    }
+
+    fun duvarResmiSec() = duvarResmi.launch(
+        androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
+    /** Tema değişti: bütün sekmelerin sayfaları da koyu/açık gösterilsin. */
+    fun temaUygula(koyu: Boolean) {
+        if (koyu == koyuTema) return
+        koyuTema = koyu
+        sekmeler.sekmeler.forEach { s -> s.webView?.let { motor.temaUygula(it) } }
+    }
+
+    /** Durum ve gezinme çubuğu simgeleri: zemin koyuysa açık simge. */
+    fun sistemSimgeleri(zeminKoyu: Boolean) {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !zeminKoyu
+            isAppearanceLightNavigationBars = !zeminKoyu
+        }
+    }
+
+    private val yerImiDosyasi = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        val html = runCatching { contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } }.getOrNull()
+        if (html == null) { bildir("Dosya okunamadı."); return@registerForActivityResult }
+        val n = app.yerImleri.aktar(html)
+        bildir(if (n == 0) "Dosyada yeni yer imi bulunamadı." else "$n yer imi aktarıldı.")
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Açık kabuk: durum ve gezinme çubuğu simgeleri koyu.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        // Yalnız geliştirme sürümünde: sayfalar bilgisayardaki Chrome DevTools ile incelenebilir.
+        if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+        app = application as GezerApp
+        sekmeler = SekmeYoneticisi(getSharedPreferences("gezer", MODE_PRIVATE))
+        uyap = UyapKoprusu(
+            sekmeler,
+            assets.open("uyap_kopru.js").bufferedReader().use { it.readText() },
+            genisEkran = { genisEkran },
+            bildir = ::bildir,
+        )
+        motor = Motor(this, sekmeler, uyap, app)
+        sekmeler.webViewKur = motor::kur
+        sekmeler.kapaninca = { s -> uyap.sekmeKapandi(s.id); s.webView?.let(motor::unuttur) }
+        sekmeler.gizlilerBitti = { motor.gizliVeriyiSil(); gizliKilitli = false }
+        // Gizli sekmeler diske yazılmaz; uygulama onlar açıkken kapandıysa kalan gizli oturum verisi şimdi silinir.
+        motor.gizliVeriyiSil(acilis = true)
+        sekmeler.geriYukle()
+        sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
+        niyetIsle(intent)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { bilgi ->
+                    katlama = bilgi.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
+                }
+            }
+        }
+
+        setContent {
+            val koyu = com.erkanoz.gezer.ui.koyuTemaMi(app.ayarlar)
+            androidx.compose.runtime.SideEffect { temaUygula(koyu) }
+            GezerTema(koyu) { TarayiciEkrani(this) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        niyetIsle(intent)
+    }
+
+    /** Başka uygulamadan açılan bağlantı ya da arama. */
+    private fun niyetIsle(i: Intent?) {
+        if (i?.action == INDIRMELERI_AC) { ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER; return }
+        val adres = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data?.toString()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            Intent.ACTION_WEB_SEARCH -> i.getStringExtra(SearchManager.QUERY)?.let { aramaAdresi(it) }
+            else -> null
+        } ?: return
+        val su = sekmeler.odakta
+        if (su != null && su.baslangicSayfasi) sekmeler.ac(su, adres) else sekmeler.yeni(adres)
+    }
+
+    fun yerImiAktar() { kilitAtla = true; yerImiDosyasi.launch(arrayOf("text/html", "text/plain", "*/*")) }
+
+    fun dosyaSec(niyet: Intent) { kilitAtla = true; dosyaSecimi.launch(niyet) }
+
+    fun bildir(metin: String) = Toast.makeText(this, metin, Toast.LENGTH_SHORT).show()
+
+    fun tamEkranAc(gorunum: View, geri: WebChromeClient.CustomViewCallback) {
+        if (tamEkranGorunum != null) { geri.onCustomViewHidden(); return }
+        tamEkranGorunum = gorunum
+        tamEkranGeri = geri
+        (window.decorView as FrameLayout).addView(gorunum, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        pipAyarla(true)
+        tamEkranVar = true
+    }
+
+    private var masaPaneli: View? = null
+
+    /**
+     * Tam ekran video ve MASA duruşu: video menteşenin üstünde kalır, alt yarıya
+     * denetimler gelir. Masa duruşu bitince video yeniden bütün ekranı kaplar.
+     * `ust`/`alt`: menteşenin pencere içindeki üst ve alt kenarı (piksel).
+     */
+    fun masaVideoDuzeni(masa: Boolean, ust: Int, alt: Int) {
+        val g = tamEkranGorunum ?: return
+        val kok = window.decorView as FrameLayout
+        if (masa) {
+            g.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ust)
+            if (masaPaneli == null) {
+                masaPaneli = androidx.compose.ui.platform.ComposeView(this).apply {
+                    setContent { com.erkanoz.gezer.ui.MasaVideoPaneli(this@MainActivity) }
+                }
+                kok.addView(masaPaneli, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    .apply { topMargin = alt })
+            } else (masaPaneli?.layoutParams as? FrameLayout.LayoutParams)?.let { it.topMargin = alt; masaPaneli?.layoutParams = it }
+        } else {
+            g.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            masaPaneli?.let { kok.removeView(it) }
+            masaPaneli = null
+        }
+    }
+
+    /** Compose tarafı (masa duruşunda video denetimleri) için gözlenebilir. */
+    var tamEkranVar by mutableStateOf(false)
+        private set
+
+    /** Tam ekran videodayken uygulamadan çıkılırsa video küçük pencerede sürer. */
+    private fun pipAyarla(acik: Boolean) {
+        runCatching {
+            setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(16, 9))
+                .setAutoEnterEnabled(acik)
+                .setSeamlessResizeEnabled(true)
+                .build())
+        }
+    }
+
+    fun tamEkranKapat() {
+        val g = tamEkranGorunum ?: return
+        masaPaneli?.let { (window.decorView as FrameLayout).removeView(it) }
+        masaPaneli = null
+        (window.decorView as FrameLayout).removeView(g)
+        tamEkranGorunum = null
+        tamEkranGeri?.onCustomViewHidden()
+        tamEkranGeri = null
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        pipAyarla(false)
+        tamEkranVar = false
+    }
+
+    val tamEkranda: Boolean get() = tamEkranGorunum != null
+
+    fun paylas(adres: String, baslik: String) {
+        kilitAtla = true
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, adres).putExtra(Intent.EXTRA_SUBJECT, baslik), null))
+    }
+
+    fun disariAc(niyet: Intent) {
+        kilitAtla = true
+        runCatching { startActivity(niyet) }.onFailure { bildir("Bu dosyayı açacak uygulama yok.") }
+    }
+
+    /** Gezer'in kendi açtığı ekran (dosya seçici, yazdırma, paylaşma): dönüşte gizli sekmeler kilitlenmez. */
+    private var kilitAtla = false
+
+    override fun onStop() {
+        super.onStop()
+        if (kilitAtla) { kilitAtla = false; return }
+        if (app.ayarlar.gizliKilit && sekmeler.gizliVar) gizliKilitli = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sekmeler.kaydet()
+        app.indirmeler.kaydet()
+        CookieManager.getInstance().flush()
+    }
+
+    /**
+     * Klavye kısayolları (klavye/fare bağlıyken, DeX gibi masaüstü kipinde):
+     * Ctrl+T/N yeni, Ctrl+Shift+N gizli, Ctrl+W kapat, Ctrl+Shift+T geri aç, Ctrl+L adres,
+     * Ctrl+R/F5 yenile, Ctrl+F bul, Ctrl+D yer imi, Ctrl+P yazdır, Ctrl+(Shift+)Tab ve Ctrl+1..9 sekme,
+     * Alt+←/→ geri/ileri.
+     */
+    override fun dispatchKeyEvent(olay: android.view.KeyEvent): Boolean {
+        if (olay.action == android.view.KeyEvent.ACTION_DOWN && kisayol(olay)) return true
+        return super.dispatchKeyEvent(olay)
+    }
+
+    private fun kisayol(o: android.view.KeyEvent): Boolean {
+        val y = sekmeler
+        val s = y.odakta
+        if (o.isAltPressed && !o.isCtrlPressed) when (o.keyCode) {
+            K.KEYCODE_DPAD_LEFT -> { s?.webView?.takeIf { it.canGoBack() }?.goBack(); return true }
+            K.KEYCODE_DPAD_RIGHT -> { s?.webView?.takeIf { it.canGoForward() }?.goForward(); return true }
+        }
+        if (o.keyCode == K.KEYCODE_F5) { s?.webView?.reload(); return true }
+        if (!o.isCtrlPressed) return false
+        val shift = o.isShiftPressed
+        when (o.keyCode) {
+            K.KEYCODE_T -> if (shift) y.geriAc() else y.yeni()
+            K.KEYCODE_N -> y.yeni(gizli = shift)
+            K.KEYCODE_W -> s?.let { y.kapat(it) }
+            K.KEYCODE_L -> ui.adreseOdaklan++
+            K.KEYCODE_R -> s?.webView?.reload()
+            K.KEYCODE_F -> if (s?.webView != null) s.bulAcik = true
+            K.KEYCODE_D -> s?.adres?.takeIf { it.startsWith("http") }?.let { a ->
+                if (app.yerImleri.kayitli(a)) { app.yerImleri.cikar(a); bildir("Yer iminden çıkarıldı") }
+                else { app.yerImleri.ekle(s.gorunenBaslik, a); bildir("Yer imlerine eklendi") }
+            }
+            K.KEYCODE_P -> s?.let { yazdir(it) }
+            K.KEYCODE_H -> ui.panel = com.erkanoz.gezer.ui.Panel.GECMIS
+            K.KEYCODE_J -> ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER
+            K.KEYCODE_TAB -> y.komsuyaGec(if (shift) -1 else 1)
+            in K.KEYCODE_1..K.KEYCODE_8 -> y.sekmeler.getOrNull(o.keyCode - K.KEYCODE_1)?.let { y.goster(it) }
+            K.KEYCODE_9 -> y.sekmeler.lastOrNull()?.let { y.goster(it) }
+            else -> return false
+        }
+        return true
+    }
+
+    override fun onDestroy() {
+        sekmeler.sekmeler.forEach { s -> s.webView?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() } }
+        super.onDestroy()
+    }
+}
+
+/** Adres çubuğuna yazılan: adres mi, arama mı? */
+fun girdiyiAdreseCevir(girdi: String): String {
+    val t = girdi.trim()
+    if (t.isEmpty()) return ""
+    if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(t) || t.startsWith("about:")) return t
+    val adresGibi = !t.contains(' ') && (t.contains('.') || t.startsWith("localhost")) && !t.endsWith('.')
+    return if (adresGibi) "https://$t" else aramaAdresi(t)
+}
+
+fun aramaAdresi(sorgu: String) = "https://www.google.com/search?q=" + Uri.encode(sorgu)

@@ -1,0 +1,285 @@
+package com.erkanoz.gezer.indirme
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+enum class Durum { SURUYOR, DURAKLADI, BITTI, HATA }
+
+class Indirme(
+    val id: Long,
+    val adres: String,
+    val dosyaAdi: String,
+    val tur: String,
+    val kaynak: String,
+    val ua: String,
+    val zaman: Long,
+) {
+    var toplam by mutableLongStateOf(-1L)
+    var inen by mutableLongStateOf(0L)
+    var hiz by mutableLongStateOf(0L)
+    var durum by mutableStateOf(Durum.SURUYOR)
+    var hata by mutableStateOf<String?>(null)
+    @Volatile var gorev: Job? = null
+    /** Gizli sekmeden başlatılan indirmenin çerezleri (diske yazılmaz). */
+    @Volatile var cerez: String? = null
+
+    val uzanti: String get() = dosyaAdi.substringAfterLast('.', "").uppercase().take(4)
+}
+
+/**
+ * Gezer'in kendi indirme alanı: dosyalar uygulamanın `Indirmeler` klasörüne
+ * iner (başka uygulama göremez, izin istemez), Gezer'in İndirmeler ekranında
+ * listelenir. İstenirse telefonun ortak İndirilenler klasörüne kopyalanır.
+ *
+ * Duraklatılan indirme `Range` isteğiyle kaldığı yerden sürer (sunucu
+ * desteklemiyorsa baştan). Oturum çerezleri ve tarayıcı kimliği gönderilir ki
+ * girişle korunan dosyalar (ör. UYAP evrakı) da insin.
+ */
+class IndirmeYoneticisi(private val ctx: Context) {
+    val liste = mutableStateListOf<Indirme>()
+    private val kapsam = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val klasor: File get() = File(ctx.getExternalFilesDir(null), "Indirmeler").apply { mkdirs() }
+    private val kayit = File(ctx.filesDir, "indirmeler.json")
+
+    init { yukle() }
+
+    val surenSayisi: Int get() = liste.count { it.durum == Durum.SURUYOR }
+
+    fun dosya(i: Indirme) = File(klasor, i.dosyaAdi)
+
+    /** WebView'in DownloadListener'ından. */
+    fun baslat(adres: String, ua: String, icerikTanimi: String?, tur: String?, kaynak: String, cerez: String? = null): Indirme? {
+        if (adres.startsWith("blob:")) return null
+        val ad = benzersiz(temizAd(URLUtil.guessFileName(adres, icerikTanimi, tur)))
+        val i = Indirme(System.nanoTime(), adres, ad, tur ?: "application/octet-stream", kaynak, ua, System.currentTimeMillis())
+        i.cerez = cerez
+        liste.add(0, i)
+        if (adres.startsWith("data:")) veriAdresi(i) else surdur(i)
+        return i
+    }
+
+    /** Gezer'in kendi ürettiği dosya (ekran görüntüsü vb.) bitmiş indirme olarak eklenir. */
+    suspend fun yerelEkle(ad: String, tur: String, kaynak: String, yaz: (File) -> Unit): Indirme? {
+        val dosyaAdi = benzersiz(temizAd(ad))
+        val f = File(klasor, dosyaAdi)
+        val tamam = withContext(Dispatchers.IO) { runCatching { yaz(f) }.isSuccess }
+        if (!tamam) return null
+        val i = Indirme(System.nanoTime(), "gezer:yerel", dosyaAdi, tur, kaynak, "", System.currentTimeMillis())
+        i.toplam = f.length(); i.inen = i.toplam; i.durum = Durum.BITTI
+        liste.add(0, i)
+        kaydet()
+        return i
+    }
+
+    fun duraklat(i: Indirme) {
+        i.gorev?.cancel()
+        i.gorev = null
+        if (i.durum == Durum.SURUYOR) i.durum = Durum.DURAKLADI
+        kaydet()
+    }
+
+    fun surdur(i: Indirme) {
+        if (i.gorev?.isActive == true) return
+        i.durum = Durum.SURUYOR
+        i.hata = null
+        IndirmeServisi.baslat(ctx)
+        i.gorev = kapsam.launch {
+            val sonuc = withContext(Dispatchers.IO) { runCatching { indir(i) } }
+            i.gorev = null
+            sonuc.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                i.durum = Durum.HATA
+                i.hata = e.message ?: e.javaClass.simpleName
+            }
+            kaydet()
+        }
+    }
+
+    fun iptal(i: Indirme) {
+        i.gorev?.cancel()
+        liste.remove(i)
+        dosya(i).delete()
+        kaydet()
+    }
+
+    fun sil(i: Indirme) = iptal(i)
+
+    private suspend fun indir(i: Indirme) {
+        val hedef = dosya(i)
+        var mevcut = if (hedef.exists()) hedef.length() else 0L
+        var baglanti = baglan(i, mevcut)
+        var kod = baglanti.responseCode
+        if (mevcut > 0 && kod == 416) { // dosya zaten tam
+            withContext(Dispatchers.Main) { i.inen = mevcut; i.toplam = mevcut; i.durum = Durum.BITTI }
+            return
+        }
+        if (mevcut > 0 && kod != 206) { // sunucu kaldığı yerden vermiyor: baştan
+            baglanti.disconnect()
+            mevcut = 0
+            baglanti = baglan(i, 0)
+            kod = baglanti.responseCode
+        }
+        if (kod !in 200..299) throw IllegalStateException("Sunucu yanıtı: $kod")
+        val uzunluk = baglanti.contentLengthLong
+        withContext(Dispatchers.Main) {
+            i.inen = mevcut
+            i.toplam = if (uzunluk >= 0) uzunluk + mevcut else -1
+        }
+        baglanti.inputStream.use { giris ->
+            FileOutputStream(hedef, mevcut > 0).use { cikis ->
+                val tampon = ByteArray(64 * 1024)
+                var inen = mevcut
+                var sonBildirim = System.currentTimeMillis()
+                var sonInen = inen
+                while (kotlin.coroutines.coroutineContext.isActive) {
+                    val n = giris.read(tampon)
+                    if (n < 0) break
+                    cikis.write(tampon, 0, n)
+                    inen += n
+                    val simdi = System.currentTimeMillis()
+                    if (simdi - sonBildirim >= 250) {
+                        val hiz = (inen - sonInen) * 1000 / (simdi - sonBildirim).coerceAtLeast(1)
+                        val anlik = inen
+                        withContext(Dispatchers.Main) { i.inen = anlik; i.hiz = hiz }
+                        sonBildirim = simdi
+                        sonInen = inen
+                    }
+                }
+                val son = inen
+                withContext(Dispatchers.Main) {
+                    i.inen = son
+                    if (kotlin.coroutines.coroutineContext.isActive) {
+                        if (i.toplam < 0) i.toplam = son
+                        i.durum = Durum.BITTI
+                    }
+                }
+            }
+        }
+        baglanti.disconnect()
+    }
+
+    private fun baglan(i: Indirme, baslangic: Long): HttpURLConnection {
+        val b = URL(i.adres).openConnection() as HttpURLConnection
+        b.instanceFollowRedirects = true
+        b.connectTimeout = 20_000
+        b.readTimeout = 30_000
+        b.setRequestProperty("User-Agent", i.ua)
+        (i.cerez ?: CookieManager.getInstance().getCookie(i.adres))?.let { b.setRequestProperty("Cookie", it) }
+        if (i.kaynak.startsWith("http")) b.setRequestProperty("Referer", i.kaynak)
+        if (baslangic > 0) b.setRequestProperty("Range", "bytes=$baslangic-")
+        return b
+    }
+
+    /** `data:` adresi: içerik zaten adreste. */
+    private fun veriAdresi(i: Indirme) {
+        runCatching {
+            val virgul = i.adres.indexOf(',')
+            val ust = i.adres.substring(5, virgul)
+            val govde = i.adres.substring(virgul + 1)
+            val bayt = if (ust.endsWith(";base64")) Base64.decode(govde, Base64.DEFAULT)
+            else java.net.URLDecoder.decode(govde, Charsets.UTF_8).toByteArray()
+            dosya(i).writeBytes(bayt)
+            i.toplam = bayt.size.toLong(); i.inen = i.toplam; i.durum = Durum.BITTI
+        }.onFailure { i.durum = Durum.HATA; i.hata = "Veri adresi çözülemedi" }
+        kaydet()
+    }
+
+    // ── DOSYAYLA İŞLER ───────────────────────────────────────────────────────
+
+    fun acmaNiyeti(i: Indirme): Intent {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.dosyalar", dosya(i))
+        val tur = i.tur.takeIf { it != "application/octet-stream" }
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(i.uzanti.lowercase()) ?: "*/*"
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, tur).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    fun paylasmaNiyeti(i: Indirme): Intent {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.dosyalar", dosya(i))
+        return Intent.createChooser(Intent(Intent.ACTION_SEND).setType(i.tur).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), i.dosyaAdi)
+    }
+
+    /** Telefonun ortak İndirilenler klasörüne kopya (izin gerekmez, Android 10+). */
+    fun ortakKlasoreKopyala(i: Indirme): Boolean = runCatching {
+        val r = ctx.contentResolver
+        val deger = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, i.dosyaAdi)
+            put(MediaStore.Downloads.MIME_TYPE, i.tur)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Gezer")
+        }
+        val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, deger) ?: return false
+        r.openOutputStream(uri)?.use { out -> dosya(i).inputStream().use { it.copyTo(out) } }
+        true
+    }.getOrDefault(false)
+
+    fun bostaAlan(): Long = klasor.usableSpace
+    fun kullanilan(): Long = klasor.listFiles()?.sumOf { it.length() } ?: 0L
+
+    // ── KALICILIK ────────────────────────────────────────────────────────────
+
+    private fun temizAd(ad: String) = ad.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "dosya" }
+
+    private fun benzersiz(ad: String): String {
+        val kullanilan = liste.map { it.dosyaAdi }.toSet()
+        if (ad !in kullanilan && !File(klasor, ad).exists()) return ad
+        val kok = ad.substringBeforeLast('.', ad)
+        val uz = ad.substringAfterLast('.', "").let { if (it.isEmpty() || it == ad) "" else ".$it" }
+        var n = 1
+        while (true) {
+            val aday = "$kok ($n)$uz"
+            if (aday !in kullanilan && !File(klasor, aday).exists()) return aday
+            n++
+        }
+    }
+
+    fun kaydet() {
+        val dizi = JSONArray()
+        liste.forEach {
+            dizi.put(JSONObject().put("id", it.id).put("adres", it.adres.take(4096)).put("ad", it.dosyaAdi)
+                .put("tur", it.tur).put("kaynak", it.kaynak).put("ua", it.ua).put("zaman", it.zaman)
+                .put("toplam", it.toplam).put("inen", it.inen).put("durum", it.durum.name))
+        }
+        runCatching { kayit.writeText(dizi.toString()) }
+    }
+
+    private fun yukle() {
+        val dizi = runCatching { JSONArray(kayit.readText()) }.getOrNull() ?: return
+        for (n in 0 until dizi.length()) {
+            val o = dizi.getJSONObject(n)
+            val i = Indirme(o.getLong("id"), o.getString("adres"), o.getString("ad"), o.optString("tur"),
+                o.optString("kaynak"), o.optString("ua"), o.optLong("zaman"))
+            i.toplam = o.optLong("toplam", -1)
+            i.inen = o.optLong("inen")
+            // Uygulama kapanırken süren indirme yarım kaldı: kullanıcı sürdürebilir.
+            i.durum = Durum.valueOf(o.optString("durum", "HATA")).let { if (it == Durum.SURUYOR) Durum.DURAKLADI else it }
+            if (i.durum == Durum.BITTI && !dosya(i).exists()) continue
+            liste.add(i)
+        }
+    }
+}

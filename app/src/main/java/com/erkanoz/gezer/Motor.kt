@@ -1,0 +1,708 @@
+package com.erkanoz.gezer
+
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.erkanoz.gezer.ayar.BaglantiAcma
+import com.erkanoz.gezer.kasa.DoldurTeklifi
+import com.erkanoz.gezer.kasa.Kayit
+import com.erkanoz.gezer.kasa.KayitBildirimi
+import com.erkanoz.gezer.sekme.Sekme
+import com.erkanoz.gezer.sekme.SekmeYoneticisi
+import com.erkanoz.gezer.sekme.alanAdi
+import com.erkanoz.gezer.sekme.kokeni
+import com.erkanoz.gezer.uyap.UyapKoprusu
+import org.json.JSONObject
+import java.security.MessageDigest
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
+
+/**
+ * Sekmelerin WebView'lerini kurar ve sayfa olaylarını Gezer'in parçalarına
+ * dağıtır: gezinme (UYAP dönüşü, dış uygulamalar), indirmeler, açılır
+ * pencereler, dosya seçimi, tam ekran video, giriş formları.
+ */
+class Motor(
+    private val e: MainActivity,
+    private val sekmeler: SekmeYoneticisi,
+    private val uyap: UyapKoprusu,
+    private val app: GezerApp,
+) {
+    private val formBetigi = e.assets.open("form.js").bufferedReader().use { it.readText() }
+    private val okumaBetigi = e.assets.open("okuma.js").bufferedReader().use { it.readText() }
+    private val vurguBetigi = e.assets.open("vurgu.js").bufferedReader().use { it.readText() }
+
+    /**
+     * Chrome'un mobil kimliği. WebView kendini "; wv" ile tanıtır ve bazı
+     * siteler (Google girişi gibi) gömülü tarayıcıya giriş izni vermez.
+     */
+    val kimlik: String = WebSettings.getDefaultUserAgent(e)
+        .replace("; wv)", ")")
+        .replace(Regex("Version/\\d+(\\.\\d+)* "), "")
+
+    /** "Masaüstü sitesi iste": aynı Chrome sürümü, Linux masaüstü kimliği. */
+    val masaustuKimlik: String = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" +
+        (Regex("Chrome/([\\d.]+)").find(kimlik)?.groupValues?.get(1) ?: "140.0.0.0") + " Safari/537.36"
+
+    /**
+     * WebView → engelleyicinin bakacağı sayfa sitesi (engelleme kapalıysa yok).
+     * `shouldInterceptRequest` arka planda çalışır, WebView'e oradan dokunulamaz; bu yüzden ayrı tutulur.
+     */
+    private val engelSitesi = java.util.concurrent.ConcurrentHashMap<WebView, String>()
+    private val ana = Handler(Looper.getMainLooper())
+
+    companion object { const val GIZLI_PROFIL = "gizli" }
+    private var profilUyarisi = false
+
+    private var dosyaGeriDonus: ValueCallback<Array<Uri>>? = null
+    /**
+     * Site + kullanıcı → kasadaki GÜNCEL şifrenin özeti (bu oturumda doldurulan/kaydedilen).
+     * Aynı şifre yeniden gönderilince boşuna kaydetmemek için; şifre değişince eşleşmez.
+     */
+    private val bilinen = mutableMapOf<String, String>()
+    private fun hesap(koken: String, kullanici: String) = "$koken\u0000$kullanici"
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    fun kur(s: Sekme): WebView {
+        val wv = GezerWebView(e, s)
+        // Gizli sekme: ayrı profil (kendi çerezleri, depolaması, önbelleği). Başka hiçbir şeyden ÖNCE.
+        if (s.gizli) {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(GIZLI_PROFIL)
+                WebViewCompat.setProfile(wv, GIZLI_PROFIL)
+            } else if (!profilUyarisi) {
+                profilUyarisi = true
+                e.bildir("Bu telefondaki WebView ayrı gizli oturumu desteklemiyor: çerezler normal sekmelerle ortak.")
+            }
+        }
+        with(wv.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            mediaPlaybackRequiresUserGesture = true
+            allowFileAccess = false
+            allowContentAccess = false
+            userAgentString = if (s.masaustu) masaustuKimlik else kimlik
+            if (s.gizli && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        temaUygula(wv)
+        wv.webViewClient = Istemci()
+        wv.webChromeClient = KromIstemci()
+        wv.setFindListener { etkin, toplam, _ -> s.bulSonuc = (if (toplam == 0) 0 else etkin + 1) to toplam }
+        wv.setDownloadListener { adres, ua, tanim, tur, _ ->
+            bildirimIzni()
+            val i = app.indirmeler.baslat(adres, ua ?: kimlik, tanim, tur, s.adres, cerez = cerez(s, adres))
+            e.bildir(if (i == null) "Bu indirme türü henüz desteklenmiyor." else "İndiriliyor: ${i.dosyaAdi}")
+        }
+        // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
+        wv.setOnTouchListener { _, olay ->
+            if (olay.actionMasked == MotionEvent.ACTION_DOWN) sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) }
+            false
+        }
+        wv.setOnLongClickListener { uzunBasma(wv) }
+        wv.setOnScrollChangeListener { _, _, y, _, eskiY ->
+            if (sekmeler.odakta?.webView === wv) e.kaydirildi(y - eskiY, y)
+        }
+        uyap.kur(wv)
+        formYardimcisiniKur(wv)
+        return wv
+    }
+
+    /** İndirme bildirimi için Android 13+ izni: ilk indirmede bir kez sorulur. */
+    private fun bildirimIzni() {
+        val izin = android.Manifest.permission.POST_NOTIFICATIONS
+        if (androidx.core.content.ContextCompat.checkSelfPermission(e, izin) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val t = e.getSharedPreferences("gezer", android.content.Context.MODE_PRIVATE)
+        if (t.getBoolean("bildirimSoruldu", false)) return
+        t.edit().putBoolean("bildirimSoruldu", true).apply()
+        e.androidIzniIste(arrayOf(izin)) {}
+    }
+
+    /** Sekmenin oturumundaki çerezler (gizli sekmede gizli profilin). */
+    fun cerez(s: Sekme, adres: String): String? =
+        if (s.gizli && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            androidx.webkit.ProfileStore.getInstance().getProfile(GIZLI_PROFIL)?.cookieManager?.getCookie(adres)
+        else CookieManager.getInstance().getCookie(adres)
+
+    /**
+     * Gizli oturumun verisini sil. `acilis`: uygulama yeni açıldı, profil henüz kimse
+     * tarafından kullanılmıyor; klasörüyle birlikte silinir. Çalışırken (son gizli sekme
+     * kapandı) profil süreç boyunca "kullanımda" sayıldığından çerezler, site verileri
+     * ve önbellek temizlenir; klasör bir sonraki açılışta silinir.
+     */
+    fun gizliVeriyiSil(acilis: Boolean = false) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        val ps = androidx.webkit.ProfileStore.getInstance()
+        if (acilis) {
+            if (GIZLI_PROFIL in ps.allProfileNames) runCatching { ps.deleteProfile(GIZLI_PROFIL) }
+                .onFailure { android.util.Log.w("Gezer", "Gizli profil silinemedi", it) }
+            return
+        }
+        ps.getProfile(GIZLI_PROFIL)?.let { p ->
+            runCatching { p.cookieManager.removeAllCookies(null); p.cookieManager.flush() }
+            runCatching { p.webStorage.deleteAllData() }
+        }
+    }
+
+    fun masaustuDegistir(s: Sekme) {
+        s.masaustu = !s.masaustu
+        val wv = s.webView ?: return
+        wv.settings.userAgentString = if (s.masaustu) masaustuKimlik else kimlik
+        wv.reload()
+    }
+
+    fun yaziBoyutu(s: Sekme, yuzde: Int) {
+        val alan = alanAdi(s.adres).ifBlank { return }
+        val y = yuzde.coerceIn(50, 250)
+        app.ayarlar.yaziBoyutuSec(alan, y)
+        s.webView?.settings?.textZoom = y
+    }
+
+    fun engelleyiciGuncelle(s: Sekme) {
+        val wv = s.webView ?: return
+        val host = Uri.parse(wv.url ?: s.adres).host
+        if (host != null && app.ayarlar.engelle && !app.ayarlar.engelIstisna(alanAdi(s.adres))) engelSitesi[wv] = host
+        else engelSitesi.remove(wv)
+    }
+
+    fun unuttur(wv: WebView) { engelSitesi.remove(wv) }
+
+    /** Koyu temada sayfalar: siteler koyu temasını kullanır, yoksa WebView koyulaştırır. */
+    fun temaUygula(wv: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING))
+            androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, e.koyuTema)
+    }
+
+    // ── GEZİNME ──────────────────────────────────────────────────────────────
+
+    private inner class Istemci : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+            if (!req.isForMainFrame) return false
+            val adres = req.url.toString()
+            val s = sekmeler.bul(view) ?: return false
+            // UYAP dönüşü (yönlendirmeler dahil) YÜKLENMEDEN yakalanır.
+            if (uyap.gezinmedenOnce(s, adres)) return true
+            val sema = req.url.scheme?.lowercase()
+            if (sema == "http" || sema == "https") {
+                // Kullanıcının dokunduğu, BAŞKA SİTEYE giden bağlantı: ayara göre yeni sekme ya da yan bölme.
+                val mod = app.ayarlar.baglanti
+                if (mod != BaglantiAcma.AYNI_SEKME && req.hasGesture() && !req.isRedirect &&
+                    alanAdi(adres) != alanAdi(view.url.orEmpty())) {
+                    if (mod == BaglantiAcma.YAN_BOLME && e.genisEkran) sekmeler.karsiBolmedeAc(s, adres)
+                    else sekmeler.yeni(adres)
+                    return true
+                }
+                return false
+            }
+            return when (sema) {
+                "about", "data", "blob", "javascript", null -> false
+                else -> disUygulama(view, adres)
+            }
+        }
+
+        override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): android.webkit.WebResourceResponse? {
+            if (req.isForMainFrame) return null
+            val site = engelSitesi[view] ?: return null
+            val host = req.url.host ?: return null
+            val en = app.engelleyici
+            if (!en.engelliMi(host) || en.ayniSite(host, site)) return null
+            ana.post { sekmeler.bul(view)?.let { it.engellenen++ } }
+            return en.bosYanit()
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            val s = sekmeler.bul(view) ?: return
+            s.belgeNo++
+            s.engellenen = 0
+            if (s.bulAcik) { view.clearMatches(); s.bulAcik = false; s.bulSonuc = 0 to 0 }
+            view.settings.textZoom = app.ayarlar.yaziBoyutu(alanAdi(url))
+            uyap.belgeDegisti(s)
+            s.doldurTeklifi = null
+            s.uyapDonus = null
+            s.adres = url
+            s.okuma = null
+            engelleyiciGuncelle(s)
+            if (sekmeler.odakta === s) e.cubukGizli = false
+            durumuGuncelle(view, s)
+            // YEDEK YOL: yönlendirme bir sebeple görülmediyse dönüş yüklenmeye başlarken yakalanır.
+            if (uyap.gezinmedenOnce(s, url)) view.stopLoading()
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            val s = sekmeler.bul(view) ?: return
+            s.ilerleme = 100
+            sekmeler.kaydet() // uygulama aniden kapansa da sekmeler kaybolmasın
+            view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) s.baslik = it }
+            if (!s.gizli) app.gecmis.ekle(url, view.title)
+            vurgulariUygula(view, url)
+            durumuGuncelle(view, s)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            val s = sekmeler.bul(view) ?: return
+            if (!url.startsWith("data:")) s.adres = url
+            durumuGuncelle(view, s)
+        }
+
+        /** Sayfa süreci çöktü ya da sistem kapattı: Gezer çökmez, sekme yeniden kurulur. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            val s = sekmeler.bul(view)
+            engelSitesi.remove(view)
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
+            s?.let {
+                it.webView = null
+                it.bekleyenAdres = it.adres.ifBlank { null }
+                it.kurulumNo++
+            }
+            return true
+        }
+    }
+
+    private fun durumuGuncelle(view: WebView, s: Sekme) {
+        s.geriGidebilir = view.canGoBack()
+        s.ileriGidebilir = view.canGoForward()
+    }
+
+    /** tel:, mailto:, intent:, market: ... — uygulamasına gönder. */
+    private fun disUygulama(view: WebView, adres: String): Boolean {
+        val niyet = runCatching {
+            if (adres.startsWith("intent:")) Intent.parseUri(adres, Intent.URI_INTENT_SCHEME).apply {
+                // Sayfa hedef bileşen seçemesin; yalnız tarayıcıdan açılabilen uygulamalar.
+                component = null
+                selector = null
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            } else Intent(Intent.ACTION_VIEW, Uri.parse(adres)).addCategory(Intent.CATEGORY_BROWSABLE)
+        }.getOrNull() ?: return true
+        try {
+            e.startActivity(niyet)
+        } catch (_: ActivityNotFoundException) {
+            val yedek = niyet.getStringExtra("browser_fallback_url")
+            if (yedek != null && (yedek.startsWith("https://") || yedek.startsWith("http://"))) view.loadUrl(yedek)
+            else e.bildir("Bu bağlantıyı açacak uygulama yok.")
+        }
+        return true
+    }
+
+    // ── SAYFA PENCERELERİ ────────────────────────────────────────────────────
+
+    private inner class KromIstemci : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            sekmeler.bul(view)?.ilerleme = newProgress
+        }
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            val s = sekmeler.bul(view) ?: return
+            if (!title.isNullOrBlank() && !title.startsWith("http")) {
+                s.baslik = title
+                if (!s.gizli) view.url?.let { app.gecmis.basligiGuncelle(it, title) }
+            }
+        }
+
+        /** window.open / target=_blank: yeni sekme; geniş ekranda yan bölme. */
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (!isUserGesture) return false
+            val kaynak = sekmeler.bul(view)
+            val yeni = sekmeler.yeni(goster = true, yanBolmede = e.genisEkran && !sekmeler.bolunmus, gizli = kaynak?.gizli == true)
+            val wv = sekmeler.hazirla(yeni)
+            (resultMsg.obj as WebView.WebViewTransport).webView = wv
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) {
+            sekmeler.bul(window)?.let { sekmeler.kapat(it) }
+        }
+
+        override fun onShowFileChooser(webView: WebView, filePathCallback: ValueCallback<Array<Uri>>,
+                                       fileChooserParams: FileChooserParams): Boolean {
+            dosyaGeriDonus?.onReceiveValue(null)
+            dosyaGeriDonus = filePathCallback
+            return try { e.dosyaSec(fileChooserParams.createIntent()); true }
+            catch (_: ActivityNotFoundException) { dosyaGeriDonus = null; false }
+        }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) = e.tamEkranAc(view, callback)
+        override fun onHideCustomView() = e.tamEkranKapat()
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val koken = kokeni(request.origin.toString()) ?: return request.deny()
+            val turler = request.resources.mapNotNull { k ->
+                when (k) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> k to com.erkanoz.gezer.izin.SiteIzni.KAMERA
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> k to com.erkanoz.gezer.izin.SiteIzni.MIKROFON
+                    PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> k to com.erkanoz.gezer.izin.SiteIzni.KORUMALI
+                    else -> null
+                }
+            }
+            if (turler.isEmpty()) return request.deny()
+            val gizli = sekmeler.odakta?.gizli == true
+            izinSor(koken, turler.map { it.second }, gizli) { verilen ->
+                val kaynaklar = turler.filter { it.second in verilen }.map { it.first }.toTypedArray()
+                if (kaynaklar.isEmpty()) request.deny() else request.grant(kaynaklar)
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) { izinPenceresi?.dismiss() }
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            val koken = kokeni(origin) ?: return callback.invoke(origin, false, false)
+            izinSor(koken, listOf(com.erkanoz.gezer.izin.SiteIzni.KONUM), sekmeler.odakta?.gizli == true) { verilen ->
+                callback.invoke(origin, verilen.isNotEmpty(), false)
+            }
+        }
+
+        override fun onGeolocationPermissionsHidePrompt() { izinPenceresi?.dismiss() }
+    }
+
+    // ── VURGU, ÇEVİRİ, EKRAN GÖRÜNTÜSÜ ───────────────────────────────────────
+
+    /**
+     * Metin seçilince çıkan araç çubuğuna "Vurgula" ve "Nota ekle" eklenir.
+     * Sayfa ayrıca hiçbir şey yüklemez; vurgular telefonda saklanır, sayfa açılınca yeniden boyanır.
+     */
+    private inner class GezerWebView(ctx: android.content.Context, val sekme: Sekme) : WebView(ctx) {
+        override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? =
+            super.startActionMode(SecimMenusu(this, callback), type)
+    }
+
+    private inner class SecimMenusu(val wv: GezerWebView, val asil: android.view.ActionMode.Callback) : android.view.ActionMode.Callback2() {
+        override fun onCreateActionMode(m: android.view.ActionMode, menu: android.view.Menu): Boolean {
+            val sonuc = asil.onCreateActionMode(m, menu)
+            if (!wv.sekme.gizli) {
+                menu.add(android.view.Menu.NONE, 0x6E01, 0, "Vurgula")
+                menu.add(android.view.Menu.NONE, 0x6E02, 1, "Nota ekle")
+            }
+            return sonuc
+        }
+        override fun onPrepareActionMode(m: android.view.ActionMode, menu: android.view.Menu) = asil.onPrepareActionMode(m, menu)
+        override fun onActionItemClicked(m: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+            val s = wv.sekme
+            when (item.itemId) {
+                0x6E01 -> wv.evaluateJavascript("$vurguBetigi;window.gezerVurgu.sec()") { j ->
+                    val t = jsDize(j)
+                    if (t.isNotBlank()) { app.koleksiyonlar.vurguEkle(wv.url ?: s.adres, s.gorunenBaslik, t); e.bildir("Vurgulandı") }
+                }
+                0x6E02 -> wv.evaluateJavascript("$vurguBetigi;window.gezerVurgu.sec()") { j ->
+                    val t = jsDize(j).trim()
+                    if (t.isNotBlank()) {
+                        val adres = wv.url ?: s.adres
+                        app.koleksiyonlar.vurguEkle(adres, s.gorunenBaslik, t)
+                        s.notAcik = true
+                    }
+                }
+                else -> return asil.onActionItemClicked(m, item)
+            }
+            m.finish()
+            return true
+        }
+        override fun onDestroyActionMode(m: android.view.ActionMode) = asil.onDestroyActionMode(m)
+        override fun onGetContentRect(m: android.view.ActionMode, view: View, outRect: android.graphics.Rect) {
+            if (asil is android.view.ActionMode.Callback2) asil.onGetContentRect(m, view, outRect) else super.onGetContentRect(m, view, outRect)
+        }
+    }
+
+    private fun jsDize(j: String?): String =
+        runCatching { org.json.JSONTokener(j ?: "").nextValue() as? String }.getOrNull().orEmpty()
+
+    private fun vurgulariUygula(view: WebView, adres: String) {
+        val v = app.koleksiyonlar.not(adres)?.vurgular ?: return
+        if (v.isEmpty()) return
+        view.evaluateJavascript("$vurguBetigi;window.gezerVurgu.uygula(${org.json.JSONArray(v)})", null)
+    }
+
+    /** Sayfayı Türkçeye çevir (Google Çeviri sayfası; girişli sayfalarda çalışmaz). */
+    fun cevir(s: Sekme) {
+        val adres = s.webView?.url ?: s.adres
+        if (!adres.startsWith("http") || Uri.parse(adres).host.orEmpty().endsWith("translate.goog")) return
+        sekmeler.ac(s, "https://translate.google.com/translate?sl=auto&tl=tr&u=" + Uri.encode(adres))
+    }
+
+    /**
+     * Tam sayfa ekran görüntüsü: sayfa ekran ekran kaydırılıp birleştirilir
+     * (en çok ~12 ekran), PNG olarak Gezer İndirmeler'e kaydedilir.
+     */
+    fun ekranGoruntusu(s: Sekme) {
+        val wv = s.webView ?: return
+        if (wv.width <= 0 || wv.height <= 0) return
+        e.lifecycleScope.launch {
+            e.bildir("Ekran görüntüsü alınıyor…")
+            val olcu = kotlinx.coroutines.suspendCancellableCoroutine<String?> { k ->
+                wv.evaluateJavascript("(function(){var d=document.documentElement,b=document.body;" +
+                    "return Math.max(d.scrollHeight,b?b.scrollHeight:0)/Math.max(1,window.innerHeight);})()") { k.resumeWith(Result.success(it)) }
+            }
+            val w = wv.width
+            val h = wv.height
+            val ekranSayisi = (olcu?.toFloatOrNull() ?: 1f).coerceIn(1f, 12f)
+            val toplam = (h * ekranSayisi).toInt().coerceAtMost(14000)
+            val bmp = runCatching { Bitmap.createBitmap(w, toplam, Bitmap.Config.ARGB_8888) }.getOrNull()
+                ?: run { e.bildir("Bellek yetmedi."); return@launch }
+            val c = android.graphics.Canvas(bmp)
+            c.drawColor(android.graphics.Color.WHITE)
+            val ilkY = wv.scrollY
+            e.cubukGizli = true
+            var y = 0
+            while (y < toplam) {
+                wv.scrollTo(wv.scrollX, y)
+                gorselHazir(wv)
+                kotlinx.coroutines.delay(140)
+                val gercek = wv.scrollY
+                c.save()
+                c.clipRect(0, gercek, w, gercek + h)
+                c.translate(-wv.scrollX.toFloat(), 0f)
+                wv.draw(c)
+                c.restore()
+                if (gercek + h >= toplam || gercek < y) break // sayfanın sonu
+                y = gercek + h
+            }
+            wv.scrollTo(wv.scrollX, ilkY)
+            val ad = "Ekran ${android.text.format.DateFormat.format("yyyy-MM-dd HH.mm.ss", System.currentTimeMillis())}.png"
+            val i = app.indirmeler.yerelEkle(ad, "image/png", s.adres) { dosya ->
+                dosya.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            bmp.recycle()
+            e.bildir(if (i != null) "Ekran görüntüsü İndirmeler'e kaydedildi." else "Kaydedilemedi.")
+        }
+    }
+
+    private suspend fun gorselHazir(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.VISUAL_STATE_CALLBACK)) { kotlinx.coroutines.delay(200); return }
+        kotlinx.coroutines.withTimeoutOrNull(1500) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { k ->
+                WebViewCompat.postVisualStateCallback(wv, 1L) { k.resumeWith(Result.success(Unit)) }
+            }
+        }
+    }
+
+    // ── SİTE İZİNLERİ ────────────────────────────────────────────────────────
+
+    private var izinPenceresi: AlertDialog? = null
+
+    /**
+     * Site kamera/mikrofon/konum istiyor. Hatırlanan karar varsa sormaz.
+     * Kullanıcı izin verirse Android'in kendi izni de (yoksa) istenir.
+     * Gizli sekmede karar hatırlanmaz.
+     */
+    private fun izinSor(koken: String, turler: List<String>, gizli: Boolean, sonuc: (Set<String>) -> Unit) {
+        val izinler = app.izinler
+        val bilinen = turler.associateWith { if (gizli) null else izinler.karar(koken, it) }
+        val sorulacak = bilinen.filterValues { it == null }.keys
+        fun bitir(verilen: Set<String>) {
+            val gerekli = verilen.flatMap { androidIzinleri(it) }.distinct()
+                .filter { androidx.core.content.ContextCompat.checkSelfPermission(e, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+            if (gerekli.isEmpty()) sonuc(verilen)
+            else e.androidIzniIste(gerekli.toTypedArray()) { tamam ->
+                sonuc(verilen.filter { t -> androidIzinleri(t).all { tamam[it] == true || androidx.core.content.ContextCompat.checkSelfPermission(e, it) == android.content.pm.PackageManager.PERMISSION_GRANTED } }.toSet())
+            }
+        }
+        val onceden = bilinen.filterValues { it == true }.keys
+        if (sorulacak.isEmpty()) { bitir(onceden); return }
+        val adlar = sorulacak.joinToString(", ") { com.erkanoz.gezer.izin.SiteIzni(koken, it, false).turAdi.lowercase() }
+        izinPenceresi?.dismiss()
+        izinPenceresi = AlertDialog.Builder(e)
+            .setTitle(alanAdi(koken).ifBlank { koken })
+            .setMessage("Bu site $adlar kullanmak istiyor.")
+            .setPositiveButton(if (gizli) "İzin ver" else "Her zaman") { _, _ ->
+                if (!gizli) sorulacak.forEach { izinler.hatirla(koken, it, true) }
+                bitir(onceden + sorulacak)
+            }
+            .setNeutralButton(if (gizli) "Vazgeç" else "Bu sefer") { _, _ -> if (gizli) bitir(onceden) else bitir(onceden + sorulacak) }
+            .setNegativeButton("Engelle") { _, _ ->
+                if (!gizli) sorulacak.forEach { izinler.hatirla(koken, it, false) }
+                bitir(onceden)
+            }
+            .setOnCancelListener { bitir(onceden) }
+            .show()
+    }
+
+    private fun androidIzinleri(tur: String): List<String> = when (tur) {
+        com.erkanoz.gezer.izin.SiteIzni.KAMERA -> listOf(android.Manifest.permission.CAMERA)
+        com.erkanoz.gezer.izin.SiteIzni.MIKROFON -> listOf(android.Manifest.permission.RECORD_AUDIO)
+        com.erkanoz.gezer.izin.SiteIzni.KONUM -> listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        else -> emptyList()
+    }
+
+    /** Okuma modu: sayfanın asıl metnini çıkarır; az metin varsa açmaz. */
+    fun okumaModu(s: Sekme) {
+        if (s.okuma != null) { s.okuma = null; return }
+        val wv = s.webView ?: return
+        wv.evaluateJavascript(okumaBetigi) { sonuc ->
+            val ic = com.erkanoz.gezer.ui.OkumaIcerigi.coz(sonuc)
+            if (ic == null || ic.toplam < 300) e.bildir("Bu sayfada okuma moduna uygun metin bulunamadı.")
+            else s.okuma = ic
+        }
+    }
+
+    fun dosyaSecildi(kod: Int, veri: Intent?) {
+        dosyaGeriDonus?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(kod, veri))
+        dosyaGeriDonus = null
+    }
+
+    // ── UZUN BASMA: bağlantı ve görsel menüsü ────────────────────────────────
+
+    private fun uzunBasma(wv: WebView): Boolean {
+        val h = wv.hitTestResult
+        when (h.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> baglantiMenusu(h.extra, null)
+            WebView.HitTestResult.IMAGE_TYPE -> baglantiMenusu(null, h.extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                val gorsel = h.extra
+                val isleyici = Handler(Looper.getMainLooper()) { m ->
+                    baglantiMenusu(m.data.getString("url"), gorsel); true
+                }
+                wv.requestFocusNodeHref(isleyici.obtainMessage())
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun baglantiMenusu(baglanti: String?, gorsel: String?) {
+        val secenekler = mutableListOf<Pair<String, () -> Unit>>()
+        if (baglanti != null && baglanti.startsWith("http")) {
+            val gizli = sekmeler.odakta?.gizli == true
+            secenekler += (if (gizli) "Yeni gizli sekmede aç" else "Yeni sekmede aç") to { sekmeler.yeni(baglanti, gizli = gizli) ; Unit }
+            if (!gizli) secenekler += "Gizli sekmede aç" to { sekmeler.yeni(baglanti, gizli = true); Unit }
+            if (e.genisEkran) secenekler += "Yan bölmede aç" to { sekmeler.yeni(baglanti, yanBolmede = true, gizli = gizli); Unit }
+            secenekler += "Arka planda aç" to { sekmeler.yeni(baglanti, goster = false, gizli = gizli); e.bildir("Arka planda açıldı") }
+            secenekler += "Bağlantıyı kopyala" to { kopyala(baglanti) }
+        }
+        if (gorsel != null && (gorsel.startsWith("http") || gorsel.startsWith("data:"))) {
+            secenekler += "Görseli indir" to {
+                val i = app.indirmeler.baslat(gorsel, kimlik, null, null, sekmeler.odakta?.adres.orEmpty())
+                e.bildir(if (i == null) "Bu görsel indirilemiyor." else "İndiriliyor: ${i.dosyaAdi}")
+            }
+            if (gorsel.startsWith("http")) secenekler += "Görseli yeni sekmede aç" to { sekmeler.yeni(gorsel); Unit }
+        }
+        if (secenekler.isEmpty()) return
+        AlertDialog.Builder(e)
+            .setTitle(baglanti ?: gorsel?.take(120))
+            .setItems(secenekler.map { it.first }.toTypedArray()) { _, i -> secenekler[i].second() }
+            .show()
+    }
+
+    /** `hassas`: şifre ve tek kullanımlık kod; Android pano önizlemesinde göstermez. */
+    fun kopyala(metin: String, hassas: Boolean = false) {
+        val clip = ClipData.newPlainText("Gezer", metin)
+        if (hassas) clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+        e.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+
+    // ── GİRİŞ FORMLARI ve ŞİFRE KASASI ───────────────────────────────────────
+
+    private fun formYardimcisiniKur(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addWebMessageListener(wv, "gezerForm", setOf("*")) { view, mesaj, koken, anaCerceve, cevap ->
+            if (!anaCerceve) return@addWebMessageListener
+            val s = sekmeler.bul(view) ?: return@addWebMessageListener
+            // Kökeni sayfa değil WebView bildirir: bir site başka sitenin şifresini isteyemez.
+            // Yalnız https. Geliştirme sürümünde ek olarak emülatörden bilgisayardaki yerel test sunucusu (10.0.2.2).
+            val k = kokeni(koken.toString())?.takeIf {
+                it.startsWith("https://") || (BuildConfig.DEBUG && it.startsWith("http://10.0.2.2"))
+            } ?: return@addWebMessageListener
+            val m = runCatching { JSONObject(mesaj.data ?: "") }.getOrNull() ?: return@addWebMessageListener
+            val kasa = app.kasa
+            when (m.optString("t")) {
+                "form" -> {
+                    val kayitlar = kasa.kokeneGore(k)
+                    if (kayitlar.isEmpty()) return@addWebMessageListener
+                    // Tek hesap ve kasa AÇIK (son doğrulamadan 5 dk içinde): sormadan doldur.
+                    // Kilitliyse ya da birden çok hesap varsa "Doldur" çubuğu.
+                    val tek = kayitlar.singleOrNull()
+                    val sifre = tek?.let { runCatching { kasa.coz(it) }.getOrNull() }
+                    if (tek != null && sifre != null) {
+                        cevap.postMessage(JSONObject().put("t", "doldur").put("kullanici", tek.kullanici).put("sifre", sifre).toString())
+                        bilinen[hesap(tek.koken, tek.kullanici)] = ozet(tek.koken, tek.kullanici, sifre)
+                    } else s.doldurTeklifi = DoldurTeklifi(k, kayitlar, cevap)
+                }
+                "kaydet" -> {
+                    if (s.gizli) return@addWebMessageListener // gizli sekmede şifre kaydedilmez
+                    val kullanici = m.optString("kullanici").take(256)
+                    val sifre = m.optString("sifre")
+                    if (sifre.isEmpty() || sifre.length > 512 || kasa.asla(k)) return@addWebMessageListener
+                    val oz = ozet(k, kullanici, sifre)
+                    if (bilinen[hesap(k, kullanici)] == oz) return@addWebMessageListener
+                    if (!kasa.kullanilabilir()) {
+                        if (!kilitsizUyarildi) e.bildir("Şifreleri kaydetmek için telefonda ekran kilidi gerekli.")
+                        kilitsizUyarildi = true
+                        return@addWebMessageListener
+                    }
+                    if (!kasaDenetlendi) {
+                        kasaDenetlendi = true
+                        val silinen = runCatching { kasa.gecersizseYenile() }.getOrDefault(0)
+                        if (silinen > 0) e.bildir("Ekran kilidi değiştiği için eski $silinen şifre açılamıyordu; kasa yenilendi.")
+                    }
+                    // SORMADAN kaydet (açık anahtarla; doğrulama gerekmez), kısa bildirim göster.
+                    runCatching { kasa.kaydetSessiz(k, kullanici, sifre) }
+                        .onSuccess { (id, onceki) ->
+                            bilinen[hesap(k, kullanici)] = oz
+                            s.kayitBildirimi = KayitBildirimi(k, kullanici, id, onceki)
+                        }
+                        .onFailure { e.bildir("Şifre kaydedilemedi.") }
+                }
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(wv, formBetigi, setOf("*"))
+    }
+
+    private fun ozet(koken: String, kullanici: String, sifre: String): String =
+        MessageDigest.getInstance("SHA-256").digest("$koken\u0000$kullanici\u0000$sifre".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    fun doldur(s: Sekme, kayit: Kayit) {
+        val t = s.doldurTeklifi ?: return
+        // Teklif geldikten sonra sayfa başka siteye geçtiyse şifre gönderilmez.
+        if (kokeni(s.webView?.url.orEmpty()) != t.koken || kayit.koken != t.koken) { s.doldurTeklifi = null; return }
+        app.kasa.kilitliIs(e, "${alanAdi(t.koken)} girişini doldur", e::bildir) {
+            val sifre = app.kasa.coz(kayit)
+            t.cevap.postMessage(JSONObject().put("t", "doldur").put("kullanici", kayit.kullanici).put("sifre", sifre).toString())
+            bilinen[hesap(kayit.koken, kayit.kullanici)] = ozet(kayit.koken, kayit.kullanici, sifre)
+            s.doldurTeklifi = null
+        }
+    }
+
+    private var kilitsizUyarildi = false
+    private var kasaDenetlendi = false
+
+    /** "Geri al": sessiz kaydı önceki hâline döndür. `asla`: bu sitede bir daha kaydetme. */
+    fun kaydiGeriAl(s: Sekme, asla: Boolean) {
+        val b = s.kayitBildirimi ?: return
+        app.kasa.geriAl(b)
+        bilinen.remove(hesap(b.koken, b.kullanici)) // kasadaki şifre artık başka (ya da yok)
+        if (asla) app.kasa.aslaEkle(b.koken)
+        s.kayitBildirimi = null
+    }
+}

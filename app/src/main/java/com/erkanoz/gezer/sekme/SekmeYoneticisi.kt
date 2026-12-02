@@ -1,0 +1,301 @@
+package com.erkanoz.gezer.sekme
+
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.webkit.WebView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Açık sekmeler ve iki bölmeli görünüm.
+ *
+ * Bölmeler: `etkin` sol (ya da tek) bölmedeki sekme, `yan` sağ bölmedeki.
+ * `odakYan` hangi bölmenin adres çubuğunu yönettiğini söyler. Ekran kapanınca
+ * (kapak ekranı) yalnız ODAKTAKİ sekme görünür ama bölme bilgisi korunur;
+ * telefon yeniden açılınca iki sayfa yerine döner.
+ */
+class SekmeYoneticisi(private val tercihler: SharedPreferences) {
+    val sekmeler = mutableStateListOf<Sekme>()
+    var etkinId by mutableLongStateOf(-1L)
+        private set
+    var yanId by mutableStateOf<Long?>(null)
+        private set
+    var odakYan by mutableStateOf(false)
+    var bolmeOrani by mutableFloatStateOf(0.5f)
+
+    private var sonId = 0L
+
+    /** Motor bağlar: sekmenin WebView'ini kurar. */
+    lateinit var webViewKur: (Sekme) -> WebView
+    /** Sekme kapanınca haber verilecekler (UYAP akışları, şifre teklifleri). */
+    var kapaninca: (Sekme) -> Unit = {}
+    /** Son gizli sekme kapandı: gizli oturumun çerez ve verileri silinsin. */
+    var gizlilerBitti: () -> Unit = {}
+
+    /** Kapatılan sekmeler (en yeni başta): "Kapanan sekmeyi aç" ve arşiv. Gizliler girmez. */
+    val kapananlar = mutableStateListOf<KapananSekme>()
+
+    val gizliVar: Boolean get() = sekmeler.any { it.gizli }
+
+    val etkin: Sekme? get() = sekmeler.firstOrNull { it.id == etkinId }
+    val yan: Sekme? get() = yanId?.let { id -> sekmeler.firstOrNull { it.id == id } }
+    val odakta: Sekme? get() = if (odakYan) yan ?: etkin else etkin
+    val bolunmus: Boolean get() = yan != null
+
+    fun bul(id: Long): Sekme? = sekmeler.firstOrNull { it.id == id }
+    fun bul(webView: WebView): Sekme? = sekmeler.firstOrNull { it.webView === webView }
+
+    /** Yeni sekme. `yanBolmede`: sağ bölmede açılır ve odak oraya geçer. */
+    fun yeni(adres: String = "", goster: Boolean = true, yanBolmede: Boolean = false, gizli: Boolean = false): Sekme {
+        val s = Sekme(++sonId, adres, gizli)
+        // Bir gruptaki sayfadan açılan bağlantı aynı gruba girer (boş yeni sekme girmez).
+        if (!gizli && adres.isNotBlank()) s.grup = odakta?.takeIf { !it.gizli }?.grup
+        val sira = odakta?.let { sekmeler.indexOf(it) + 1 } ?: sekmeler.size
+        sekmeler.add(sira.coerceIn(0, sekmeler.size), s)
+        when {
+            yanBolmede -> { onizlemeAl(yan); yanId = s.id; odakYan = true }
+            goster || etkinId == -1L -> goster(s)
+        }
+        kaydet()
+        return s
+    }
+
+    /** Sekmeyi göster: bölmelerden birinde zaten varsa yalnız odak oraya geçer. */
+    fun goster(s: Sekme) {
+        val simdi = System.currentTimeMillis()
+        s.sonKullanim = simdi
+        etkin?.sonKullanim = simdi
+        yan?.sonKullanim = simdi
+        when (s.id) {
+            etkinId -> odakYan = false
+            yanId -> odakYan = true
+            else -> {
+                onizlemeAl(odakta)
+                if (yan != null && odakYan) yanId = s.id else { etkinId = s.id; odakYan = false }
+            }
+        }
+    }
+
+    /** Dokunulan bölmeye odaklan (WebView'e dokunuş). */
+    fun bolmeyeOdaklan(s: Sekme) {
+        if (s.id == yanId) odakYan = true else if (s.id == etkinId) odakYan = false
+    }
+
+    fun kapat(s: Sekme, arsive: Boolean = false) {
+        val sira = sekmeler.indexOf(s)
+        if (sira < 0) return
+        val adres = s.webView?.url ?: s.adres
+        if (!s.gizli && adres.startsWith("http")) {
+            kapananlar.removeAll { it.adres == adres }
+            kapananlar.add(0, KapananSekme(adres, s.gorunenBaslik, System.currentTimeMillis(), arsive))
+            while (kapananlar.size > 60) kapananlar.removeAt(kapananlar.lastIndex)
+        }
+        sekmeler.removeAt(sira)
+        when (s.id) {
+            yanId -> { yanId = null; odakYan = false }
+            etkinId -> {
+                val yedek = yan ?: sekmeler.getOrNull(sira.coerceAtMost(sekmeler.size - 1))
+                if (yedek != null && yedek.id == yanId) { yanId = null }
+                etkinId = yedek?.id ?: -1L
+                odakYan = false
+            }
+        }
+        kapaninca(s)
+        s.webView?.let { wv ->
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+            wv.stopLoading()
+            wv.destroy()
+        }
+        s.webView = null
+        if (s.gizli && !gizliVar) gizlilerBitti()
+        if (sekmeler.isEmpty()) yeni()
+        else if (etkin == null) goster(sekmeler.first())
+        kaydet()
+    }
+
+    fun tumunuKapat() = sekmeler.toList().forEach { kapat(it) }
+
+    /** Grup adları, sekme sırasıyla. */
+    val gruplar: List<String> get() = sekmeler.mapNotNull { it.grup }.distinct()
+    /** Sekme seçicide kapalı (daraltılmış) gruplar. */
+    val kapaliGruplar = androidx.compose.runtime.mutableStateListOf<String>()
+
+    /** Sekmeyi gruba al (null: gruptan çıkar). Grup üyeleri listede yan yana durur. */
+    fun grubaAl(s: Sekme, grup: String?) {
+        s.grup = grup?.trim()?.ifBlank { null }
+        val g = s.grup
+        if (g != null) {
+            val son = sekmeler.indexOfLast { it.grup == g && it.id != s.id }
+            if (son >= 0) {
+                sekmeler.remove(s)
+                sekmeler.add((sekmeler.indexOfLast { it.grup == g } + 1).coerceIn(0, sekmeler.size), s)
+            }
+        }
+        kaydet()
+    }
+
+    fun grubuKapat(grup: String) = sekmeler.filter { it.grup == grup }.forEach { kapat(it) }
+
+    fun gizlileriKapat() = sekmeler.filter { it.gizli }.forEach { kapat(it) }
+
+    /** En son kapatılan sekmeyi (ya da verileni) yeniden aç. */
+    fun geriAc(k: KapananSekme? = kapananlar.firstOrNull()) {
+        k ?: return
+        kapananlar.remove(k)
+        yeni(k.adres)
+    }
+
+    /**
+     * `gun` gündür gösterilmeyen sekmeleri arşive kaldırır (kapananlar listesine,
+     * "arşiv" işaretiyle). Ekranda olanlara dokunulmaz. Döner: kaç sekme.
+     */
+    fun arsivle(gun: Int): Int {
+        if (gun <= 0) return 0
+        val sinir = System.currentTimeMillis() - gun * 86_400_000L
+        val eski = sekmeler.filter { !it.gizli && it.id != etkinId && it.id != yanId && it.sonKullanim < sinir }
+        eski.forEach { kapat(it, arsive = true) }
+        return eski.size
+    }
+
+    /** İki bölme. Sağa verilen sekme yoksa sağda boş sekme açılır. */
+    fun yanYanaAc(s: Sekme? = null) {
+        val aday = s?.takeIf { it.id != etkinId }
+        if (aday != null) { onizlemeAl(yan); yanId = aday.id; odakYan = true; return }
+        if (yan == null) yeni(yanBolmede = true)
+    }
+
+    /**
+     * Sürükle-bırak: sekme ekranın soluna ya da sağına bırakıldı. Öteki yarıda
+     * şu an odaktaki sekme kalır (o da aynı sekmeyse başka biri ya da boş sekme).
+     */
+    fun yanYanaYerlestir(s: Sekme, solda: Boolean) {
+        onizlemeAl(odakta)
+        val oteki = listOf(odakta, etkin, yan).firstOrNull { it != null && it.id != s.id }
+            ?: sekmeler.firstOrNull { it.id != s.id }
+            ?: Sekme(++sonId, "").also { sekmeler.add(it) }
+        if (solda) { etkinId = s.id; yanId = oteki.id; odakYan = false }
+        else { etkinId = oteki.id; yanId = s.id; odakYan = true }
+        kaydet()
+    }
+
+    /** Bağlantıyı öteki bölmede aç; bölme yoksa yan bölme kurulur. */
+    fun karsiBolmedeAc(kaynak: Sekme, adres: String) {
+        val karsi = when (kaynak.id) { etkinId -> yan; yanId -> etkin; else -> null }
+        if (karsi != null) { ac(karsi, adres); bolmeyeOdaklan(karsi) } else yeni(adres, yanBolmede = true)
+    }
+
+    fun yanYanaKapat() {
+        if (odakYan) yan?.let { etkinId = it.id }
+        yanId = null
+        odakYan = false
+    }
+
+    fun bolmeleriDegistir() {
+        val y = yanId ?: return
+        yanId = etkinId
+        etkinId = y
+        odakYan = !odakYan
+    }
+
+    /** Adres çubuğunu kaydırma: listede bir önceki/sonraki sekme. */
+    fun komsuyaGec(yon: Int) {
+        val su = odakta ?: return
+        val i = sekmeler.indexOf(su)
+        val hedef = sekmeler.getOrNull(i + yon) ?: return
+        goster(hedef)
+    }
+
+    /** WebView yoksa kur ve bekleyen adresi yükle. */
+    fun hazirla(s: Sekme): WebView {
+        s.webView?.let { return it }
+        val wv = webViewKur(s)
+        s.webView = wv
+        s.bekleyenAdres?.let { wv.loadUrl(it) }
+        s.bekleyenAdres = null
+        return wv
+    }
+
+    fun ac(s: Sekme, adres: String) {
+        s.adres = adres
+        if (s.webView == null) { s.bekleyenAdres = adres; hazirla(s) } else s.webView?.loadUrl(adres)
+    }
+
+    /** Sekme geçişindeki küçük resim için sayfanın anlık görüntüsü. */
+    fun onizlemeAl(s: Sekme?) {
+        val wv = s?.webView ?: return
+        if (wv.width <= 0 || wv.height <= 0) return
+        runCatching {
+            val olcek = 0.35f
+            val bmp = Bitmap.createBitmap((wv.width * olcek).toInt().coerceAtLeast(1),
+                (wv.height * olcek).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
+            val c = Canvas(bmp)
+            c.scale(olcek, olcek)
+            c.translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat())
+            wv.draw(c)
+            s.onizleme = bmp.asImageBitmap()
+        }
+    }
+
+    // ── KALICILIK: yalnız adresler ve düzen; sayfa içeriği WebView'in işidir. ──
+
+    fun kaydet() {
+        // Gizli sekmeler diske hiç yazılmaz.
+        val kalici = sekmeler.filter { !it.gizli }
+        val dizi = JSONArray()
+        val zamanlar = JSONArray()
+        val gruplar = JSONArray()
+        kalici.forEach { dizi.put(it.webView?.url ?: it.adres); zamanlar.put(it.sonKullanim); gruplar.put(it.grup ?: "") }
+        val kapanan = JSONArray()
+        kapananlar.forEach { kapanan.put(JSONObject().put("a", it.adres).put("b", it.baslik).put("z", it.zaman).put("r", it.arsiv)) }
+        val o = JSONObject()
+            .put("sekmeler", dizi)
+            .put("zamanlar", zamanlar)
+            .put("gruplar", gruplar)
+            .put("kapanan", kapanan)
+            .put("etkin", kalici.indexOfFirst { it.id == etkinId })
+            .put("yan", kalici.indexOfFirst { it.id == yanId })
+            .put("odakYan", odakYan)
+            .put("oran", bolmeOrani.toDouble())
+        tercihler.edit().putString("sekmeler", o.toString()).apply()
+    }
+
+    fun geriYukle() {
+        val ham = tercihler.getString("sekmeler", null)
+        runCatching {
+            val o = JSONObject(ham ?: return@runCatching)
+            val dizi = o.getJSONArray("sekmeler")
+            val zamanlar = o.optJSONArray("zamanlar")
+            val gruplar = o.optJSONArray("gruplar")
+            for (i in 0 until dizi.length()) {
+                val adres = dizi.optString(i).takeIf { it.startsWith("http") }.orEmpty()
+                sekmeler.add(Sekme(++sonId, adres).apply {
+                    zamanlar?.optLong(i)?.takeIf { it > 0 }?.let { sonKullanim = it }
+                    grup = gruplar?.optString(i)?.takeIf { it.isNotBlank() }
+                })
+            }
+            o.optJSONArray("kapanan")?.let { k ->
+                for (i in 0 until k.length()) {
+                    val x = k.getJSONObject(i)
+                    kapananlar.add(KapananSekme(x.getString("a"), x.optString("b"), x.optLong("z"), x.optBoolean("r")))
+                }
+            }
+            sekmeler.getOrNull(o.optInt("etkin", 0))?.let { etkinId = it.id }
+            sekmeler.getOrNull(o.optInt("yan", -1))?.takeIf { it.id != etkinId }?.let { yanId = it.id }
+            odakYan = yanId != null && o.optBoolean("odakYan")
+            bolmeOrani = o.optDouble("oran", 0.5).toFloat().coerceIn(0.25f, 0.75f)
+        }
+        if (sekmeler.isEmpty()) yeni()
+        if (etkin == null) goster(sekmeler.first())
+    }
+}
+
+/** Kapatılan ya da arşive kaldırılan sekme. */
+data class KapananSekme(val adres: String, val baslik: String, val zaman: Long, val arsiv: Boolean = false)
