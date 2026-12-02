@@ -74,6 +74,9 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Sayfada bir yazı alanı odakta (klavye sayfa için açık): şerit çekilir. */
+    var sayfadaYaziliyor by mutableStateOf(false)
+
     /** Parmak ekranda mı, en son ne zaman kalktı: yalnız kullanıcının kaydırması çubuğu oynatır. */
     var parmakBasili = false
     var parmakKalkti = 0L

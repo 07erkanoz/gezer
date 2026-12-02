@@ -123,6 +123,11 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
 
+    /** Adres çubuğu ekranın üstünde mi (varsayılan: altta, başparmağa yakın). */
+    var cubukUstte by mutableStateOf(t.getBoolean("cubukUstte", false))
+        private set
+    fun cubukUstteSec(b: Boolean) { cubukUstte = b; t.edit().putBoolean("cubukUstte", b).apply() }
+
     /** "Varsayılan tarayıcı yap" kartında "Şimdi değil" dendi. */
     var varsayilanSoruldu by mutableStateOf(t.getBoolean("varsayilanSoruldu", false))
         private set

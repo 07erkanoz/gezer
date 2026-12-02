@@ -141,7 +141,9 @@ class Motor(
             when (olay.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { e.parmakBasili = true; basY = olay.y; sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) } }
                 // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
-                MotionEvent.ACTION_MOVE -> if (e.cubukGizli && olay.y - basY > 56 * wv.resources.displayMetrics.density) e.cubukGizli = false
+                MotionEvent.ACTION_MOVE -> if ((e.cubukGizli || e.sayfadaYaziliyor) && olay.y - basY > 56 * wv.resources.displayMetrics.density) {
+                    e.cubukGizli = false; e.sayfadaYaziliyor = false
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis() }
             }
             false
@@ -368,7 +370,7 @@ class Motor(
             s.adres = url
             s.okuma = null
             engelleyiciGuncelle(s)
-            if (sekmeler.odakta === s) e.cubukGizli = false
+            if (sekmeler.odakta === s) { e.cubukGizli = false; e.sayfadaYaziliyor = false }
             durumuGuncelle(view, s)
             // YEDEK YOL: yönlendirme bir sebeple görülmediyse dönüş yüklenmeye başlarken yakalanır.
             if (uyap.gezinmedenOnce(s, url)) view.stopLoading()
@@ -532,6 +534,12 @@ class Motor(
     private inner class GezerWebView(ctx: android.content.Context, val sekme: Sekme) : WebView(ctx) {
         override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? =
             super.startActionMode(SecimMenusu(this, callback), type)
+
+        /** Klavye açıkken geri tuşu (klavyeyi kapatır): yazı bitti, şerit geri gelsin. */
+        override fun onKeyPreIme(keyCode: Int, event: android.view.KeyEvent): Boolean {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) e.sayfadaYaziliyor = false
+            return super.onKeyPreIme(keyCode, event)
+        }
     }
 
     private inner class SecimMenusu(val wv: GezerWebView, val asil: android.view.ActionMode.Callback) : android.view.ActionMode.Callback2() {
@@ -772,6 +780,7 @@ class Motor(
         WebViewCompat.addWebMessageListener(wv, "gezerKaydir", setOf("*")) { view, mesaj, _, anaCerceve, _ ->
             if (!anaCerceve || sekmeler.odakta?.webView !== view) return@addWebMessageListener
             val p = mesaj.data?.split(',') ?: return@addWebMessageListener
+            if (p[0] == "odak") { e.sayfadaYaziliyor = p.getOrNull(1) == "1"; return@addWebMessageListener }
             @Suppress("DEPRECATION") val yogunluk = view.scale // CSS pikseli → ekran pikseli
             val dy = ((p.getOrNull(0)?.toDoubleOrNull() ?: return@addWebMessageListener) * yogunluk).toInt()
             val y = ((p.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * yogunluk).toInt()
@@ -785,7 +794,12 @@ class Motor(
         "document.addEventListener('scroll',function(o){var t=o.target;" +
         "if(!t||t===document||t===document.documentElement||t===document.body||typeof t.scrollTop!=='number')return;" +
         "var y=t.scrollTop,e=son.get(t);son.set(t,y);if(e===undefined||t.clientHeight<window.innerHeight*0.4)return;" +
-        "bek+=y-e;ust=y;if(!kare)kare=requestAnimationFrame(function(){kare=0;if(bek){gezerKaydir.postMessage(bek+','+ust);bek=0;}});},true);})()"
+        "bek+=y-e;ust=y;if(!kare)kare=requestAnimationFrame(function(){kare=0;if(bek){gezerKaydir.postMessage(bek+','+ust);bek=0;}});},true);" +
+        // Yazı alanı odak alınca/bırakınca: adres çubuğu yazılan alanın üstünü örtmesin.
+        "function yazi(t){if(!t)return false;if(t.isContentEditable)return true;var n=t.tagName;if(n==='TEXTAREA'||n==='SELECT')return n==='TEXTAREA';" +
+        "if(n!=='INPUT')return false;var y=(t.type||'text').toLowerCase();return ['button','checkbox','radio','submit','reset','file','image','range','color','hidden'].indexOf(y)<0;}" +
+        "document.addEventListener('focusin',function(o){if(yazi(o.target))gezerKaydir.postMessage('odak,1');},true);" +
+        "document.addEventListener('focusout',function(o){if(yazi(o.target))setTimeout(function(){if(!yazi(document.activeElement))gezerKaydir.postMessage('odak,0');},50);},true);})()"
 
     private fun formYardimcisiniKur(wv: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||

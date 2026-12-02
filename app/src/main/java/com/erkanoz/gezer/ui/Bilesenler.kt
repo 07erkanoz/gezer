@@ -1,5 +1,8 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.filled.Mic
@@ -131,6 +134,8 @@ class ArayuzDurumu {
     var koleksiyonaEkle by mutableStateOf<Sekme?>(null)
     /** Adres çubuğuna odaklan (Ctrl+L). Sayaç: her artışta bir kez. */
     var adreseOdaklan by mutableIntStateOf(0)
+    /** Adres çubuğuna yazılıyor mu (klavye adres için açıksa çubuk gizlenmez). */
+    var adresOdakli by mutableStateOf(false)
     /** Açık QR penceresinin adresi. */
     var qr by mutableStateOf<String?>(null)
 }
@@ -262,6 +267,7 @@ fun AdresCubugu(
                 .onFocusChanged { f ->
                     if (f.isFocused && !odakli) deger = if (kilitli) TextFieldValue("") else TextFieldValue(adres, TextRange(0, adres.length))
                     odakli = f.isFocused
+                    e.ui.adresOdakli = f.isFocused
                 },
             decorationBox = { ic ->
                 Box(contentAlignment = Alignment.CenterStart) {
@@ -321,18 +327,30 @@ private fun oneriler(e: MainActivity, metin: String): List<Oneri> {
     return (imler + gecmis).distinctBy { it.adres }.take(6)
 }
 
-/** Adres önerileri: çubuğun üstünde (yer yoksa altında) açılan, odak çalmayan liste. */
+/**
+ * Adres önerileri: odak çalmayan liste. Çubuğun hangi yanında daha çok boşluk varsa
+ * (alt tarafta klavye düşülerek) oraya açılır ve o boşluğa sığacak kadar uzar; fazlası
+ * kaydırılır. Böylece liste klavyenin ya da çubuğun üstüne binmez.
+ */
 @Composable
 private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
     val koyu = LocalPalet.current.koyu
+    val yogunluk = androidx.compose.ui.platform.LocalDensity.current
+    val klavye by androidx.compose.runtime.rememberUpdatedState(androidx.compose.foundation.layout.WindowInsets.ime.getBottom(yogunluk))
+    var alan by remember { mutableIntStateOf(Int.MAX_VALUE) }
     val konumlayici = remember {
         object : androidx.compose.ui.window.PopupPositionProvider {
             override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
                                            layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize,
             ): androidx.compose.ui.unit.IntOffset {
                 val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                val ust = anchorBounds.top - popupContentSize.height - 16
-                val y = if (ust >= 0) ust else anchorBounds.bottom + 16
+                val bosluk = 16
+                val ustBos = anchorBounds.top - bosluk * 2
+                val altBos = windowSize.height - klavye - anchorBounds.bottom - bosluk * 2
+                val yukari = ustBos >= altBos
+                val yeni = maxOf(if (yukari) ustBos else altBos, 120)
+                if (yeni != alan) alan = yeni
+                val y = if (yukari) (anchorBounds.top - popupContentSize.height - bosluk).coerceAtLeast(bosluk) else anchorBounds.bottom + bosluk
                 return androidx.compose.ui.unit.IntOffset(x, y)
             }
         }
@@ -341,8 +359,11 @@ private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
         properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         CompositionLocalProvider(LocalPalet provides if (koyu) KoyuPalet else AcikPalet) {
             Column(
-                Modifier.widthIn(min = 280.dp, max = 520.dp).clip(RoundedCornerShape(18.dp)).background(Renk.Panel)
-                    .border(1.dp, Renk.Cizgi, RoundedCornerShape(18.dp)).padding(vertical = 6.dp),
+                Modifier.widthIn(min = 280.dp, max = 520.dp)
+                    .heightIn(max = with(yogunluk) { if (alan == Int.MAX_VALUE) 2000.dp else alan.toDp() })
+                    .clip(RoundedCornerShape(18.dp)).background(Renk.Panel)
+                    .border(1.dp, Renk.Cizgi, RoundedCornerShape(18.dp))
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 6.dp),
             ) {
                 liste.forEach { o ->
                     Row(

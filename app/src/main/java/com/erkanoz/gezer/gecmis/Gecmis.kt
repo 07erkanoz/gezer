@@ -38,7 +38,7 @@ class Gecmis(ctx: Context) {
     }
 
     fun ekle(ham: String, baslik: String?) {
-        if (!ham.startsWith("http")) return
+        if (!ham.startsWith("http") || atlanir(ham)) return
         // "#..." sayfa içi konumdur, ayrı sayfa değil.
         val adres = ham.substringBefore('#')
         val b = baslik?.takeIf { it.isNotBlank() && !it.startsWith("http") }.orEmpty()
@@ -52,6 +52,9 @@ class Gecmis(ctx: Context) {
         while (liste.size > SINIR) liste.removeAt(liste.lastIndex)
         yaz()
     }
+
+    /** Geçmişe ve önerilere girmeyen ara sayfalar (Google robot doğrulaması vb.). */
+    private fun atlanir(adres: String) = Regex("^https?://(www\\.)?google\\.[a-z.]+/sorry/").containsMatchIn(adres)
 
     /** Başlık sayfa bittikten sonra geldiyse son kaydı güncelle. */
     fun basligiGuncelle(adres: String, baslik: String) {
@@ -89,6 +92,7 @@ class Gecmis(ctx: Context) {
         val sayim = HashMap<String, Int>()
         val ilkKayit = LinkedHashMap<String, GecmisKaydi>()
         for (k in liste) {
+            if (atlanir(k.adres)) continue
             val sade = k.adres.removePrefix("https://").removePrefix("http://").removePrefix("www.")
             if (!sade.contains(m, true) && !k.baslik.contains(m, true)) continue
             sayim[k.adres] = (sayim[k.adres] ?: 0) + 1

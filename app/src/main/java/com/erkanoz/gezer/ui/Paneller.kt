@@ -255,6 +255,18 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         if (a.resim != null) TextButton(onClick = { e.duvarResmiSec() }) { Text("Başka resim seç", color = Renk.Yazi) }
         Spacer(Modifier.height(6.dp))
         Text("Görünüm", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("Adres çubuğu", color = Renk.Yazi, fontSize = 15.sp)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel2).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(false to "Altta", true to "Üstte").forEach { (ust, ad) ->
+                val secili = a.cubukUstte == ust
+                Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(10.dp))
+                    .background(if (secili) Renk.Yazi else Color.Transparent).clickable { a.cubukUstteSec(ust) },
+                    contentAlignment = Alignment.Center) {
+                    Text(ad, color = if (secili) Renk.Murekkep else Renk.Yazi, fontSize = 14.sp, fontWeight = if (secili) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
         AnahtarSatiri("Sayfalarda durum çubuğunu gizle",
             "Site açıkken saat ve pil çubuğu gizli kalır; görmek için ekranın üstünden aşağı kaydır.", a.durumGizle) { a.durumGizleSec(it) }
         AnahtarSatiri("Sayfaları koyulaştır",

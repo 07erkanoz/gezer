@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,7 +146,17 @@ fun TarayiciEkrani(e: MainActivity) {
     // Yeni sekmede şerit hiç gizlenmez (kaydırılacak sayfa yok).
     // Tam ekranda da şerit kaydırmaya uyar: girişte gizlenir, yukarı çekince ya da geri tuşuyla döner
     // (yoksa "Tam ekrandan çık" düğmesi de gizli menüde kalır, çıkılamaz).
-    val gizli = e.cubukGizli && odakta?.baslangicSayfasi != true && !masa
+    // Sayfadaki bir yazı alanı için klavye açıldıysa şerit çekilir: yazılan alanın üstünü örtmesin.
+    // İki işaret: sayfa "yazı alanına odaklandım" dedi ya da yerleşik klavye açık (adres çubuğu için değil).
+    val imeAcik = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    // Yerleşik klavye inince (alan hâlâ odakta olsa da) yazma bitti sayılır.
+    var oncekiIme by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(imeAcik) {
+        if (oncekiIme && !imeAcik) e.sayfadaYaziliyor = false
+        oncekiIme = imeAcik
+    }
+    val klavyeSayfada = (e.sayfadaYaziliyor || imeAcik) && !ui.adresOdakli && odakta?.baslangicSayfasi != true
+    val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || klavyeSayfada
     // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
     // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
     // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
@@ -195,7 +206,7 @@ fun TarayiciEkrani(e: MainActivity) {
                 // Şeridin bulunduğu bölmenin ortası (ekran genişliğinin oranı olarak).
                 val o = y.bolmeOrani
                 val merkez = if (genis && !masa && y.bolunmus) (if (y.odakYan) o + (1f - o) / 2f else o / 2f) else 0.5f
-                SekmeSecici(e, yanYana = genis && !masa, altta = true, kokGenislik = g, merkezOrani = merkez)
+                SekmeSecici(e, yanYana = genis && !masa, altta = !a.cubukUstte, kokGenislik = g, merkezOrani = merkez)
                 ui.suruklenen?.let { BirakmaAlanlari(it, ui.surukKonum, g) }
             }
         }
@@ -266,8 +277,8 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
     if (sag == null) {
         val s = if (genis) sol else (y.odakta ?: sol)
         Box(Modifier.fillMaxSize()) {
-            SayfaAlani(e, s, Modifier.fillMaxSize())
-            Serit(e, gosterSerit, Modifier.align(Alignment.BottomCenter))
+            SayfaAlani(e, s, Modifier.fillMaxSize().then(ustKayma(e, s, gosterSerit)))
+            Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
         }
         return
     }
@@ -297,9 +308,23 @@ private fun Bolme(e: MainActivity, s: Sekme, modifier: Modifier, seritBurada: Bo
             }
         },
     ) {
-        SayfaAlani(e, s, Modifier.fillMaxSize())
-        if (seritBurada) Serit(e, gosterSerit, Modifier.align(Alignment.BottomCenter))
+        SayfaAlani(e, s, Modifier.fillMaxSize().then(if (seritBurada) ustKayma(e, s, gosterSerit) else Modifier))
+        if (seritBurada) Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
     }
+}
+
+/**
+ * Çubuk üstteyken sayfa, çubuk görünürken onun yüksekliği kadar AŞAĞI KAYAR
+ * (Chrome gibi): sitenin üst menüsü çubuğun altında kalmaz. Sayfanın boyu
+ * değişmez (yeniden düzen yok, zıplama yok); yalnız yeri kayar.
+ */
+@Composable
+private fun ustKayma(e: MainActivity, s: Sekme, gosterSerit: Boolean): Modifier {
+    val ustte = e.app.ayarlar.cubukUstte
+    val hedef = if (ustte && gosterSerit && !s.baslangicSayfasi) 72.dp else 0.dp
+    val kayma by androidx.compose.animation.core.animateDpAsState(hedef, label = "ustKayma")
+    if (!ustte && kayma == 0.dp) return Modifier
+    return Modifier.offset { androidx.compose.ui.unit.IntOffset(0, kayma.roundToPx()) }
 }
 
 /** Yüzen şerit: geri · adres · sekmeler · menü. Kaydırınca aşağı kayıp kaybolur. */
@@ -316,8 +341,8 @@ private fun Serit(e: MainActivity, goster: Boolean, modifier: Modifier) {
     AnimatedVisibility(
         visible = goster,
         modifier = modifier,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically { if (a.cubukUstte) -it else it } + fadeIn(),
+        exit = slideOutVertically { if (a.cubukUstte) -it else it } + fadeOut(),
     ) {
         CompositionLocalProvider(LocalPalet provides if (koyu) CamKoyuPalet else CamAcikPalet) {
             val sekil = RoundedCornerShape(26.dp)
