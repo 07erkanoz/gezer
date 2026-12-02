@@ -120,7 +120,9 @@ class Motor(
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
-            mediaPlaybackRequiresUserGesture = true
+            // Chrome'un kuralı: sessiz otomatik oynatma serbest (video önizlemeleri), sesli olanı
+            // kullanıcı etkileşimine kadar OYNATMA_BETIGI durdurur. Betik kurulamazsa eski sıkı kural kalır.
+            mediaPlaybackRequiresUserGesture = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             // Dosya erişimi yalnız İndirmeler'deki çevrimdışı sayfa (.mht) açan sekmede.
             allowFileAccess = s.adres.startsWith("file://") && s.adres.endsWith(".mht") &&
                 s.adres.removePrefix("file://").startsWith(java.io.File(e.getExternalFilesDir(null), "Indirmeler").path)
@@ -183,6 +185,8 @@ class Motor(
         formYardimcisiniKur(wv)
         kaydirmaIzleyicisiniKur(wv)
         indirmeYakalayicisiniKur(wv)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(wv, OYNATMA_BETIGI, setOf("*"))
         return wv
     }
 
@@ -494,6 +498,13 @@ class Motor(
     // ── SAYFA PENCERELERİ ────────────────────────────────────────────────────
 
     private inner class KromIstemci : WebChromeClient() {
+        /**
+         * WebView, kapağı (poster) olmayan her <video> için gri bir "oynat" resmi çizer ve
+         * altındaki küçük resmi örter (Pexels gibi sitelerde bütün kartlar oynat simgesi olur).
+         * Chrome burayı saydam bırakır: biz de 1×1 saydam resim veririz.
+         */
+        override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
             val s = sekmeler.bul(view) ?: return
             val adres = view.url ?: return
@@ -884,6 +895,20 @@ class Motor(
         }
         return runCatching { android.graphics.Color.parseColor(t) }.getOrNull()
     }
+
+    /**
+     * Otomatik oynatma (Chrome kuralı): sessiz video kendiliğinden oynar; sesli video yalnız
+     * kullanıcı sayfaya dokunduktan / tıkladıktan sonra. Etkileşimden önce sesli `play()`
+     * reddedilir (NotAllowedError, Chrome'daki gibi), `autoplay` ile başlayan sesli medya durdurulur.
+     */
+    private val OYNATMA_BETIGI = "(function(){if(window.__gezerOynat)return;window.__gezerOynat=1;" +
+        "function aktif(){return !!(navigator.userActivation&&navigator.userActivation.hasBeenActive);}" +
+        "function sesli(m){return !m.muted&&m.volume>0;}" +
+        "var oynat=HTMLMediaElement.prototype.play;" +
+        "HTMLMediaElement.prototype.play=function(){if(sesli(this)&&!aktif())" +
+        "return Promise.reject(new DOMException('play() kullanıcı etkileşimi gerektirir','NotAllowedError'));" +
+        "return oynat.apply(this,arguments);};" +
+        "document.addEventListener('play',function(o){var m=o.target;if(m&&m.pause&&sesli(m)&&!aktif())m.pause();},true);})()"
 
     /** Sayfanın kendi oluşturduğu dosya (blob:/data:) parça parça geliyor. */
     private class GelenDosya(val ad: String, val tur: String, val kaynak: String, val gecici: java.io.File,
