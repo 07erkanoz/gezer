@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.ui.focus.focusRequester
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -753,6 +754,8 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
     val a = e.app.ayarlar
     if (sekme.gizli) { GizliBaslangic(modifier); return }
     var metin by remember(sekme.id) { mutableStateOf("") }
+    var kisayolEkle by remember { mutableStateOf(false) }
+    if (kisayolEkle) KisayolPenceresi(e) { kisayolEkle = false }
     val kokte = LocalDuvarKokte.current
     Box(modifier.background(if (kokte) androidx.compose.ui.graphics.Color.Transparent else Renk.Murekkep)) {
         if (!kokte && a.duvarVar) DuvarKagidi(a, Modifier.fillMaxSize())
@@ -779,7 +782,7 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                                 onClick = { e.sekmeler.ac(sekme, im.adres) },
                                 onLongClick = { e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
                         }
-                        HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { e.ui.panel = Panel.YERIMLERI }, onLongClick = null)
+                        HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { kisayolEkle = true }, onLongClick = null)
                         repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
                     }
                     Spacer(Modifier.height(96.dp))
@@ -789,6 +792,59 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
             }
         }
     }
+}
+
+/**
+ * Yeni sekmedeki "+": kısayol ekler (yer imi olarak). Adres yazılır ya da
+ * son gezilen sitelerden biri seçilir; ad boşsa sitenin adı kullanılır.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KisayolPenceresi(e: MainActivity, kapat: () -> Unit) {
+    val yi = e.app.yerImleri
+    var adres by remember { mutableStateOf("") }
+    var ad by remember { mutableStateOf("") }
+    val odak = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); runCatching { odak.requestFocus() } }
+    val oneriler = remember {
+        e.app.gecmis.liste.asSequence()
+            .distinctBy { alanAdi(it.adres) }
+            .filter { k -> alanAdi(k.adres).isNotBlank() && yi.liste.none { alanAdi(it.adres) == alanAdi(k.adres) } }
+            .take(6).toList()
+    }
+    val hedef = girdiyiAdreseCevir(adres).takeIf { adres.isNotBlank() && !adres.trim().contains(' ') }
+    fun kaydet(a: String, b: String) {
+        yi.ekle(b.trim().ifBlank { alanAdi(a).removePrefix("www.") }, a)
+        kapat()
+    }
+    AlertDialog(
+        onDismissRequest = kapat,
+        title = { Text("Kısayol ekle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.OutlinedTextField(value = adres, onValueChange = { adres = it.take(500) }, singleLine = true,
+                    label = { Text("Adres") }, placeholder = { Text("ör. mevzuat.gov.tr") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().focusRequester(odak))
+                androidx.compose.material3.OutlinedTextField(value = ad, onValueChange = { ad = it.take(40) }, singleLine = true,
+                    label = { Text("Ad (isteğe bağlı)") }, modifier = Modifier.fillMaxWidth())
+                if (oneriler.isNotEmpty()) {
+                    Text("Son gezilenler", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        oneriler.forEach { k ->
+                            val site = alanAdi(k.adres).removePrefix("www.")
+                            Text(site, color = Renk.Yazi, fontSize = 13.sp, maxLines = 1,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).background(Renk.Panel2)
+                                    .clickable { kaydet("https://" + alanAdi(k.adres) + "/", ad.ifBlank { site }) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { hedef?.let { kaydet(it, ad) } }, enabled = hedef != null) { Text("Ekle") } },
+        dismissButton = { TextButton(onClick = kapat) { Text("Vazgeç") } },
+    )
 }
 
 /** Gizli sekmenin boş sayfası: ne olduğunu kısaca anlatır. */
