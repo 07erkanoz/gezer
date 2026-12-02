@@ -36,10 +36,12 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".dev"
+            manifestPlaceholders["uygulamaAdi"] = "Gezer Dev"
             // Geliştirmede AvukatOS web sunucusu (Vite, 5173) emülatörden 10.0.2.2 ile görülür.
             buildConfigField("boolean", "AVUKATOS_YEREL", "true")
         }
         release {
+            manifestPlaceholders["uygulamaAdi"] = "Gezer"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
