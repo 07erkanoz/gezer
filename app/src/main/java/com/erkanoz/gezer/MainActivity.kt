@@ -257,10 +257,38 @@ class MainActivity : FragmentActivity() {
         val adres = when (i?.action) {
             Intent.ACTION_VIEW -> i.data?.toString()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             Intent.ACTION_WEB_SEARCH -> i.getStringExtra(SearchManager.QUERY)?.let { aramaAdresi(it) }
+            // Paylaşılan metinde bağlantı varsa o açılır, yoksa metin aranır.
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { t ->
+                Regex("https?://\\S+").find(t)?.value?.trimEnd('.', ',', ')', '"', '\'') ?: girdiyiAdreseCevir(t.take(500))
+            }
+            Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { girdiyiAdreseCevir(it.take(500)) }
             else -> null
-        } ?: return
+        }?.takeIf { it.isNotBlank() } ?: return
+        ui.panel = com.erkanoz.gezer.ui.Panel.YOK
         val su = sekmeler.odakta
-        if (su != null && su.baslangicSayfasi) sekmeler.ac(su, adres) else sekmeler.yeni(adres)
+        val s = if (su != null && su.baslangicSayfasi) su.also { sekmeler.ac(it, adres) } else sekmeler.yeni(adres)
+        // Başka uygulamadan gelen bağlantı: geri tuşu o uygulamaya döndürsün (Chrome gibi).
+        s.disaridan = i?.action == Intent.ACTION_VIEW && i.getStringExtra(android.provider.Browser.EXTRA_APPLICATION_ID) != packageName
+    }
+
+    /** Gezer varsayılan tarayıcı mı. */
+    fun varsayilanMi(): Boolean = getSystemService(android.app.role.RoleManager::class.java)
+        ?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
+
+    private val varsayilanIstegi = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        varsayilanDegisti++
+        if (varsayilanMi()) bildir("Gezer artık varsayılan tarayıcı.")
+    }
+    /** Varsayılan tarayıcı isteğinden sonra arayüz yeniden baksın. */
+    var varsayilanDegisti by mutableStateOf(0)
+
+    /** Android'in "varsayılan tarayıcı" onay penceresi (Android 10+). Açılmazsa ayarlara gider. */
+    fun varsayilanYap() {
+        val rm = getSystemService(android.app.role.RoleManager::class.java)
+        kilitAtla = true
+        if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER) && !rm.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))
+            varsayilanIstegi.launch(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER))
+        else runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
     }
 
     fun yerImiAktar() { kilitAtla = true; yerImiDosyasi.launch(arrayOf("text/html", "text/plain", "*/*")) }

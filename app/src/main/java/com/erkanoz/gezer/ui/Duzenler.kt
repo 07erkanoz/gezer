@@ -168,6 +168,7 @@ fun TarayiciEkrani(e: MainActivity) {
             s?.okuma != null -> s.okuma = null
             e.cubukGizli -> e.cubukGizli = false
             s?.webView?.canGoBack() == true -> s.webView?.goBack()
+            s?.disaridan == true -> { y.kapat(s); e.moveTaskToBack(true) }
             e.tamEkranKipi -> e.tamEkranKipi = false
             else -> e.moveTaskToBack(true)
         }

@@ -16,10 +16,13 @@ Katlanabilir telefonlar için yazılmış, Android WebView tabanlı bir tarayıc
 - **Kendi indirme alanı:** arka planda indirme ve bildirim
 - **Şifre kasası:** Android Keystore ile şifreli, cihazda kalır
 - **Site izinleri:** kamera, mikrofon ve konum için site başına karar
+- **Varsayılan tarayıcı:** başka uygulamalardan gelen bağlantılar, "Paylaş › Gezer'de aç" ve seçili metinde "Gezer'de ara"; dış bağlantıda geri tuşu çağıran uygulamaya döner
+- **Yeni sekme:** arama kutusu, site simgeli kısayollar (uzun bas: düzenle/sil), sık girilen siteler için öneri, "kaldığın yerden" sekmeleri
+- **Güncelleme:** yeni sürümleri bu depodan denetler, SHA-256 doğrulayıp kurar
 - **Klavye kısayolları** (Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+F ve diğerleri)
 - **UYAP / e-Tebligat köprüsü** (AvukatOS ile)
 
-Geçmiş, yer imleri, şifreler ve notlar telefonda, uygulamanın kendi klasöründe durur. Gezer'in kendi sunucusu yoktur. "Çevir" komutu yalnız kullanıldığında sayfa adresini Google Çeviri'ye açar.
+Geçmiş, yer imleri, şifreler ve notlar telefonda, uygulamanın kendi klasöründe durur. Gezer'in kendi sunucusu yoktur. "Çevir" komutu yalnız kullanıldığında sayfa adresini Google Çeviri'ye açar. Güncelleme denetimi günde en çok bir kez GitHub'a sürüm listesini sorar (Ayarlar'dan kapatılabilir). Site simgeleri doğrudan sitenin kendisinden alınır.
 
 ## Kurulum
 

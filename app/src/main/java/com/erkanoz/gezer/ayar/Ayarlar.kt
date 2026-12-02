@@ -123,6 +123,11 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
 
+    /** "Varsayılan tarayıcı yap" kartında "Şimdi değil" dendi. */
+    var varsayilanSoruldu by mutableStateOf(t.getBoolean("varsayilanSoruldu", false))
+        private set
+    fun varsayilanSorulduSec() { varsayilanSoruldu = true; t.edit().putBoolean("varsayilanSoruldu", true).apply() }
+
     /** "Kısayol eklensin mi?" önerisinde "Hayır" denen siteler. */
     fun oneriReddedildi(alan: String) = alan in (t.getStringSet("oneriRed", emptySet()) ?: emptySet())
     fun oneriReddet(alan: String) { t.edit().putStringSet("oneriRed", (t.getStringSet("oneriRed", emptySet()) ?: emptySet()) + alan).apply() }

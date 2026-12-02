@@ -1,5 +1,7 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.filled.Edit
@@ -238,6 +240,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "${e.app.engelleyici.sayi} reklam ağı ve izleyici. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
         AnahtarSatiri("Gizli sekmeleri kilitle",
             "Uygulamadan çıkıp dönünce gizli sekmeler parmak izi ya da ekran kilidiyle açılır.", a.gizliKilit) { a.gizliKilitSec(it) }
+        VarsayilanSatiri(e)
         GuncellemeBolumu(e)
         Text("Kullanılmayan sekmeleri arşivle", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 6.dp))
@@ -772,15 +775,20 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
         CompositionLocalProvider(LocalPalet provides palet) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val sutun = if (maxWidth >= 600.dp) 6 else 4
-                val ustBosluk = maxHeight * 0.26f
+                val ustBosluk = maxHeight * 0.14f
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     // Arama alttaki şeritten yapılır (Safari gibi); burada yalnız kısayollar.
                     Spacer(Modifier.height(ustBosluk))
-                    e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(bottom = 16.dp)) }
-                    SikSiteOnerisi(e, Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(bottom = 16.dp))
+                    val genislik = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+                    AramaKutusu(e, genislik)
+                    Spacer(Modifier.height(28.dp))
+                    e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, genislik.padding(bottom = 12.dp)) }
+                    VarsayilanKarti(e, genislik.padding(bottom = 12.dp))
+                    SikSiteOnerisi(e, genislik.padding(bottom = 12.dp))
+                    Spacer(Modifier.height(8.dp))
                     val imler = e.app.yerImleri.liste.take(sutun * 3 - 1)
                     FlowRow(
                         Modifier.widthIn(max = 640.dp).fillMaxWidth(),
@@ -809,6 +817,8 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                         HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { kisayolEkle = true }, onLongClick = null)
                         repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
                     }
+                    Spacer(Modifier.height(32.dp))
+                    KaldiginYer(e, sekme, genislik)
                     Spacer(Modifier.height(96.dp))
                 }
                 IkonDugme(Icons.Filled.Palette, "Ayarlar: tema, arka plan, bağlantılar", { e.ui.panel = Panel.GORUNUM },
@@ -925,6 +935,21 @@ private fun SikSiteOnerisi(e: MainActivity, modifier: Modifier) {
     }
 }
 
+/** Ayarlar › Varsayılan tarayıcı. */
+@Composable
+private fun VarsayilanSatiri(e: MainActivity) {
+    val varsayilan = remember(e.varsayilanDegisti) { e.varsayilanMi() }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Varsayılan tarayıcı", color = Renk.Yazi, fontSize = 15.sp)
+            Text(if (varsayilan) "Bağlantılar Gezer'de açılıyor." else "Başka uygulamalardaki bağlantılar başka tarayıcıda açılıyor.",
+                color = Renk.Soluk, fontSize = 12.sp)
+        }
+        if (!varsayilan) TextButton(onClick = { e.varsayilanYap() }) { Text("Gezer yap", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
 /** Ayarlar › Güncelleme: sürüm, elle denetle, otomatik denetim anahtarı. */
 @Composable
 private fun GuncellemeBolumu(e: MainActivity) {
@@ -948,6 +973,76 @@ private fun GuncellemeBolumu(e: MainActivity) {
     AnahtarSatiri("Güncellemeleri kendiliğinden denetle",
         "Günde en çok bir kez GitHub'a yeni sürüm sorulur; yeni sürüm varsa yeni sekmede haber verilir. Kurmak için onayın gerekir.",
         a.guncellemeDenetle) { a.guncellemeDenetleSec(it) }
+}
+
+/** Yeni sekmenin üstündeki arama kutusu: dokununca alttaki adres çubuğu açılır (klavye ile). */
+@Composable
+private fun AramaKutusu(e: MainActivity, modifier: Modifier) {
+    Row(modifier.height(56.dp).shadow(10.dp, RoundedCornerShape(28.dp), clip = false).clip(RoundedCornerShape(28.dp))
+        .background(Renk.Panel2).clickable { e.ui.adreseOdaklan++ }.padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Icon(Icons.Filled.Search, null, tint = Renk.Soluk, modifier = Modifier.size(22.dp))
+        Text("Ara veya adres yaz", color = Renk.Soluk, fontSize = 16.sp, modifier = Modifier.weight(1f))
+    }
+}
+
+/** Gezer varsayılan tarayıcı değilse bir kez sorar ("Şimdi değil" denince bir daha sormaz). */
+@Composable
+private fun VarsayilanKarti(e: MainActivity, modifier: Modifier) {
+    val a = e.app.ayarlar
+    val varsayilan = remember(e.varsayilanDegisti) { e.varsayilanMi() }
+    if (varsayilan || a.varsayilanSoruldu || com.erkanoz.gezer.BuildConfig.DEBUG) return
+    Row(modifier.clip(RoundedCornerShape(18.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Filled.Public, null, tint = Renk.Yazi, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Bağlantılar Gezer'de açılsın", color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Gezer'i varsayılan tarayıcı yap", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+        }
+        TextButton(onClick = { a.varsayilanSorulduSec() }) { Text("Şimdi değil", color = Renk.Soluk) }
+        TextButton(onClick = { e.varsayilanYap() }) { Text("Yap", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/**
+ * "Kaldığın yerden": son kullanılan açık sekmeler, önizlemeleriyle yatay şerit.
+ * Dokununca o sekmeye geçilir; boş yeni sekme kapanır (sekme yığılmasın).
+ */
+@Composable
+private fun KaldiginYer(e: MainActivity, buSekme: Sekme, modifier: Modifier) {
+    val y = e.sekmeler
+    val liste = y.sekmeler.filter { it.id != buSekme.id && !it.gizli && it.adres.startsWith("http") }
+        .sortedByDescending { it.sonKullanim }.take(10)
+    if (liste.isEmpty()) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Kaldığın yerden", color = Renk.Yazi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = sekmeleriAc(e)) { Text("Tüm sekmeler (${y.sekmeler.size})", color = Renk.Soluk, fontSize = 13.sp) }
+        }
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(liste, key = { it.id }) { s ->
+                Column(Modifier.width(168.dp).clip(RoundedCornerShape(16.dp)).background(Renk.Panel)
+                    .clickable {
+                        y.goster(s)
+                        if (buSekme.adres.isBlank() && !y.bolunmus) y.kapat(buSekme)
+                    }) {
+                    Box(Modifier.fillMaxWidth().height(104.dp).background(Renk.Panel2), contentAlignment = Alignment.Center) {
+                        val o = s.onizleme
+                        val ikon = e.app.ikonlar.ikon(s.adres)
+                        if (o != null) androidx.compose.foundation.Image(o, null, Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+                        else if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(40.dp))
+                        else Text(alanAdi(s.adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontSize = 22.sp)
+                    }
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        e.app.ikonlar.ikon(s.adres)?.let { androidx.compose.foundation.Image(it, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))) }
+                        Text(s.gorunenBaslik, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Yeni sürüm hazır: yeni sekmede tek satır. */
@@ -992,8 +1087,9 @@ private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: (
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Simge varsa beyaz zeminde (koyu logolar da seçilsin), yoksa baş harf.
-        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
-            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)),
+        Box(Modifier.size(60.dp).shadow(if (ikon != null) 6.dp else 0.dp, RoundedCornerShape(20.dp), clip = false)
+            .clip(RoundedCornerShape(20.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
+            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
             else Text(harf, color = Renk.Yazi, fontSize = if (harf == "+") 26.sp else 20.sp, fontWeight = FontWeight.Medium)
         }

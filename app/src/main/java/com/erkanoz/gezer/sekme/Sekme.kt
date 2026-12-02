@@ -30,6 +30,8 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var geriGidebilir by mutableStateOf(false)
     var ileriGidebilir by mutableStateOf(false)
     var onizleme by mutableStateOf<ImageBitmap?>(null)
+    /** Başka uygulamadan açıldı: geçmişi bitince geri tuşu sekmeyi kapatıp o uygulamaya döner. */
+    var disaridan = false
 
     /** Bu sayfada kayıtlı giriş var: "Doldur" çubuğu. Sayfa değişince düşer. */
     var doldurTeklifi by mutableStateOf<DoldurTeklifi?>(null)
