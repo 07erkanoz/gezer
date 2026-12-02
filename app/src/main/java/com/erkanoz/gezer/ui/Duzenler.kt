@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -161,7 +162,7 @@ fun TarayiciEkrani(e: MainActivity) {
         oncekiIme = imeAcik
     }
     val klavyeSayfada = (e.sayfadaYaziliyor || imeAcik) && !ui.adresOdakli && odakta?.baslangicSayfasi != true
-    val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || klavyeSayfada
+    val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || klavyeSayfada || odakta?.uygulama == true
     // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
     // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
     // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
@@ -187,6 +188,7 @@ fun TarayiciEkrani(e: MainActivity) {
             e.cubukGizli -> e.cubukGizli = false
             s?.webView?.canGoBack() == true -> s.webView?.goBack()
             s?.disaridan == true -> { y.kapat(s); e.moveTaskToBack(true) }
+            s?.uygulama == true -> e.moveTaskToBack(true)
             e.tamEkranKipi -> e.tamEkranKipi = false
             else -> e.moveTaskToBack(true)
         }
@@ -217,6 +219,7 @@ fun TarayiciEkrani(e: MainActivity) {
         }
         if (panelAcik) UstKatman({ ui.panel = Panel.YOK }, bulanik = true) { PanelKatmani(e, ui, genis && !masa) }
         ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
+        if (odakta?.uygulama == true && !masa) UygulamaDugmesi(e, odakta, Modifier.align(Alignment.TopEnd))
         if (ui.yerlesim) UstKatman({ ui.yerlesim = false }, bulanik = true) { YerlesimPaneli(e) { ui.yerlesim = false } }
     }
 }
@@ -283,7 +286,7 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
     if (sag == null) {
         val s = if (genis) sol else (y.odakta ?: sol)
         Box(Modifier.fillMaxSize()) {
-            SayfaAlani(e, s, Modifier.fillMaxSize().then(ustKayma(e, s, gosterSerit)))
+            SayfaAlani(e, s, Modifier.fillMaxSize())
             Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
         }
         return
@@ -344,24 +347,12 @@ private fun Bolme(e: MainActivity, s: Sekme, modifier: Modifier, seritBurada: Bo
             }
         },
     ) {
-        SayfaAlani(e, s, Modifier.fillMaxSize().then(if (seritBurada) ustKayma(e, s, gosterSerit) else Modifier))
+        SayfaAlani(e, s, Modifier.fillMaxSize())
         if (seritBurada) Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
     }
 }
 
-/**
- * Çubuk üstteyken sayfa, çubuk görünürken onun yüksekliği kadar AŞAĞI KAYAR
- * (Chrome gibi): sitenin üst menüsü çubuğun altında kalmaz. Sayfanın boyu
- * değişmez (yeniden düzen yok, zıplama yok); yalnız yeri kayar.
- */
-@Composable
-private fun ustKayma(e: MainActivity, s: Sekme, gosterSerit: Boolean): Modifier {
-    val ustte = e.app.ayarlar.cubukUstte
-    val hedef = if (ustte && gosterSerit && !s.baslangicSayfasi) 72.dp else 0.dp
-    val kayma by androidx.compose.animation.core.animateDpAsState(hedef, label = "ustKayma")
-    if (!ustte && kayma == 0.dp) return Modifier
-    return Modifier.offset { androidx.compose.ui.unit.IntOffset(0, kayma.roundToPx()) }
-}
+
 
 /** Yüzen şerit: geri · adres · sekmeler · menü. Kaydırınca aşağı kayıp kaybolur. */
 @Composable
@@ -713,6 +704,27 @@ fun YerlesimPaneli(e: MainActivity, kapat: () -> Unit) {
             }
             Text("İpucu: ayırıcıyı hızla bir yana fırlat → öbür bölme öne çıkar; kenardaki tutamağa dokun → geri. Çift dokun: tam ekran.",
                 color = Renk.Soluk, fontSize = 12.sp)
+        }
+    }
+}
+
+
+/**
+ * Uygulama kipinde (ana ekran kısayolu) adres çubuğu yok: sağ üstte küçük, yarı saydam
+ * bir düğme kalır. Yenile, paylaş ve "Gezer'de aç" (çubuğu geri getirir).
+ */
+@Composable
+private fun UygulamaDugmesi(e: MainActivity, s: Sekme, modifier: Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 6.dp, end = 6.dp)) {
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(17.dp)).background(Color.Black.copy(alpha = 0.28f))
+            .clickable { menu = true }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MoreVert, "Uygulama menüsü", tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Yenile") }, onClick = { menu = false; s.webView?.reload() })
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Paylaş") }, onClick = { menu = false; e.paylas(s.adres, s.gorunenBaslik) })
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Gezer'de aç") }, onClick = { menu = false; s.uygulama = false; e.cubukGizli = false })
         }
     }
 }

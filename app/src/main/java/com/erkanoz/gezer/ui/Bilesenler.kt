@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -731,6 +732,7 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
                     onClick = kapat { ui.yerlesim = true })
                 if (e.genisEkran && e.sekmeler.bolunmus) Kutucuk(Icons.Filled.SwapHoriz, "Yer değiştir", onClick = kapat { e.sekmeler.bolmeleriDegistir() })
                 else if (e.sekmeler.kapananlar.isNotEmpty()) Kutucuk(Icons.Filled.Restore, "Geri aç", onClick = kapat { e.sekmeler.geriAc() })
+                if (sayfa && s != null) Kutucuk(Icons.Filled.AddToHomeScreen, "Uygulama yap", onClick = kapat { e.uygulamaYap(s) })
             }
         }
     }

@@ -25,7 +25,7 @@ import java.util.Locale
  */
 class AvukatosKoprusu(private val e: MainActivity) {
     companion object {
-        val YETENEKLER = listOf("hatirlat", "takvim", "bildirim", "paylas", "imzaKodu", "oturumSuresi", "indir", "yanBolme")
+        val YETENEKLER = listOf("hatirlat", "takvim", "bildirim", "paylas", "imzaKodu", "oturumSuresi", "indir", "yanBolme", "uygulamaYap")
 
         private val BETIK = "(function(){if(window.gezerAvukatos||!window.gezerAvukatosKanal)return;" +
             "var k=window.gezerAvukatosKanal;" +
@@ -103,6 +103,23 @@ class AvukatosKoprusu(private val e: MainActivity) {
                 AvukatosTelefon.imzaKodu(ctx, m.optString("kod").take(32), m.optString("belge").take(120))
             }
             "imzaBitti" -> AvukatosTelefon.imzaBitti(ctx)
+            // Önizleme / kaynak / UYAP portalı: telefon açıkken karşı bölmede, kapalıyken yeni sekmede.
+            // Dava dosyası olduğu bölmede kalır. Adres yalnız AvukatOS kökeninde ya da https olabilir.
+            "yanBolmedeAc" -> {
+                val adres = m.optString("adres").let { a ->
+                    runCatching { java.net.URL(java.net.URL(koken.toString().trimEnd('/') + "/"), a).toString() }.getOrNull()
+                }?.takeIf { it.startsWith("https://") || UyapKoprusu.KOKENLER.any { k -> it.startsWith("$k/") } } ?: return
+                val y = e.sekmeler
+                val kaynak = y.bul(view)
+                if (e.genisEkran) {
+                    // Karşı bölmede zaten bir sekme varsa onu bu adrese götür (yeni sekme yığılmasın).
+                    val karsi = if (y.bolunmus) (if (kaynak?.id == y.yanId) y.etkin else y.yan) else null
+                    if (karsi != null && karsi.id != kaynak?.id) { y.ac(karsi, adres); y.karsiBolmeyeKoy(karsi, kaynak) }
+                    else { y.buyuk = 0; val yeni = y.yeni(adres, goster = false); y.yanaKoy(yeni) }
+                } else y.yeni(adres)
+            }
+            // AvukatOS'un "uygulama olarak kur" düğmesi (Gezer'de PWA kurulumu yerine): ana ekrana kısayol.
+            "uygulamaYap" -> e.sekmeler.bul(view)?.let { e.uygulamaYap(it) }
             "paylasimHazir" -> bekleyen?.let { d ->
                 bekleyen = null
                 runCatching { cevap.postMessage(JSONObject().put("t", "paylasilanDosyalar").put("dosyalar", d).toString()) }

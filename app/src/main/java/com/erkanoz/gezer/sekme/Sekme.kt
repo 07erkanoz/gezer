@@ -30,6 +30,9 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var geriGidebilir by mutableStateOf(false)
     var ileriGidebilir by mutableStateOf(false)
     var onizleme by mutableStateOf<ImageBitmap?>(null)
+    /** Uygulama kipi (ana ekran kısayolundan açıldı): adres çubuğu ve sekmeler gizli, site uygulama gibi. */
+    var uygulama by mutableStateOf(false)
+
     /** Ana sayfa yüklenemedi: kullanıcıya gösterilecek kısa neden (null: hata yok). */
     var hata by mutableStateOf<String?>(null)
 

@@ -63,6 +63,13 @@ class Ikonlar(ctx: Context) {
         return b.asImageBitmap().also { bellek[alan] = it }
     }
 
+    /** Kısayol simgesi için diskteki PNG (Android Bitmap). */
+    fun ikonBitmap(adres: String): Bitmap? {
+        val alan = alanAdi(adres).ifBlank { return null }
+        val f = dosya(alan)
+        return if (f.exists()) runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull() else null
+    }
+
     private fun yeterli(alan: String): Boolean {
         if (alan !in boyut) ikon("https://$alan/")
         return (boyut[alan] ?: 0) >= YETERLI

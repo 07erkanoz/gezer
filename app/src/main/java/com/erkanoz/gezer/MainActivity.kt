@@ -300,6 +300,15 @@ class MainActivity : FragmentActivity() {
             else -> null
         }?.takeIf { it.isNotBlank() } ?: return
         ui.panel = com.erkanoz.gezer.ui.Panel.YOK
+        // Ana ekrandaki "uygulama" kısayolu: o sitenin açık sekmesi varsa ona dön (oturum korunur), yoksa aç; çubuksuz.
+        if (i?.getBooleanExtra(UYGULAMA, false) == true) {
+            val alan = com.erkanoz.gezer.sekme.alanAdi(adres)
+            val var_ = sekmeler.sekmeler.firstOrNull { !it.gizli && it.uygulama && it.alan == alan }
+                ?: sekmeler.sekmeler.firstOrNull { !it.gizli && it.alan == alan }
+            val s = var_?.also { if (sekmeler.bolunmus) sekmeler.yanYanaKapat(); sekmeler.goster(it) } ?: sekmeler.yeni(adres)
+            s.uygulama = true
+            return
+        }
         val su = sekmeler.odakta
         val s = if (su != null && su.baslangicSayfasi) su.also { sekmeler.ac(it, adres) } else sekmeler.yeni(adres)
         // Başka uygulamadan gelen bağlantı: geri tuşu o uygulamaya döndürsün (Chrome gibi).
@@ -380,6 +389,39 @@ class MainActivity : FragmentActivity() {
         .firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
 
     fun warpKurulu() = packageManager.getLaunchIntentForPackage(WARP_PAKETI) != null
+
+    /**
+     * Siteyi ana ekrana "uygulama" olarak ekle: sitenin simgesiyle kısayol; dokununca Gezer'de
+     * çubuksuz, tam ekran açılır (AvukatOS gibi web uygulamaları için).
+     */
+    fun uygulamaYap(s: com.erkanoz.gezer.sekme.Sekme) {
+        val adres = s.adres.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return
+        val alan = s.alan
+        val ad = s.baslik.substringBefore(" — ").substringBefore(" - ").substringBefore(" | ").trim().take(24)
+            .ifBlank { alan.substringBefore('.').replaceFirstChar { it.uppercase() } }
+        // Kısayol sitenin kök adresini açar (oturum çerezleri Gezer'de kalır).
+        val kok = android.net.Uri.parse(adres).let { "${it.scheme}://${it.authority}/" }
+        val ikon = app.ikonlar.ikonBitmap(adres)?.let { b ->
+            // Uyarlanabilir simge: beyaz zemin, ortada sitenin simgesi.
+            val boy = 432
+            val tuval = android.graphics.Bitmap.createBitmap(boy, boy, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(tuval)
+            c.drawColor(android.graphics.Color.WHITE)
+            val ic = (boy * 0.42f).toInt()
+            val sol = (boy - ic) / 2f
+            c.drawBitmap(b, null, android.graphics.RectF(sol, sol, sol + ic, sol + ic), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(tuval)
+        } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(this, R.mipmap.ic_launcher)
+        val niyet = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(kok)).setClass(this, MainActivity::class.java)
+            .putExtra(UYGULAMA, true).putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, packageName)
+        val kisayol = androidx.core.content.pm.ShortcutInfoCompat.Builder(this, "uygulama-$alan")
+            .setShortLabel(ad).setLongLabel(ad).setIcon(ikon).setIntent(niyet).build()
+        if (!androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(this)) {
+            bildir("Bu telefonun ana ekranı kısayol eklemeyi desteklemiyor."); return
+        }
+        androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(this, kisayol, null)
+        s.uygulama = true
+    }
 
     /** Gezer varsayılan tarayıcı mı. */
     fun varsayilanMi(): Boolean = getSystemService(android.app.role.RoleManager::class.java)
@@ -553,6 +595,9 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 }
+
+/** Ana ekran "uygulama" kısayolunun işareti. */
+const val UYGULAMA = "com.erkanoz.gezer.UYGULAMA"
 
 /** Cloudflare 1.1.1.1 (WARP) uygulamasının paket adı. */
 const val WARP_PAKETI = "com.cloudflare.onedotonedotonedotone"
