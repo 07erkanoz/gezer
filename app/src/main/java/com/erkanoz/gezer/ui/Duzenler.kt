@@ -1,5 +1,10 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -212,6 +217,7 @@ fun TarayiciEkrani(e: MainActivity) {
         }
         if (panelAcik) UstKatman({ ui.panel = Panel.YOK }, bulanik = true) { PanelKatmani(e, ui, genis && !masa) }
         ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
+        if (ui.yerlesim) UstKatman({ ui.yerlesim = false }, bulanik = true) { YerlesimPaneli(e) { ui.yerlesim = false } }
     }
 }
 
@@ -282,6 +288,16 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
         }
         return
     }
+    // Geçici büyütme: bir bölme tam ekran, öbürü kenarda tutamak olarak bekler (dokun: geri dön).
+    if (y.buyuk != 0) {
+        val buyukSol = y.buyuk == 1
+        Box(Modifier.fillMaxSize()) {
+            Bolme(e, if (buyukSol) sol else sag, Modifier.fillMaxSize(), seritBurada = true, gosterSerit)
+            KenarTutamagi(e, sagda = buyukSol, oteki = if (buyukSol) sag else sol,
+                modifier = Modifier.align(if (buyukSol) Alignment.CenterEnd else Alignment.CenterStart))
+        }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val genislik = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         // Sürüklerken sayfalar yeniden boyutlanmaz (takılmanın sebebi buydu): yalnız önizleme
@@ -298,11 +314,13 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
             x = with(LocalDensity.current) { ((surukOran ?: y.bolmeOrani) * genislik).toDp() },
             basla = { surukOran = y.bolmeOrani },
             surukle = { dx -> surukOran = ((surukOran ?: y.bolmeOrani) + dx / genislik).coerceIn(0.04f, 0.96f) },
-            birak = {
+            birak = { hiz ->
                 val o = surukOran
                 surukOran = null
                 when {
                     o == null -> Unit
+                    // Hızlı fırlatma: fırlatılan yöndeki bölme... değil, karşı bölme öne çıkar (sağa fırlat → sol tam ekran).
+                    kotlin.math.abs(hiz) > 2200f -> { y.buyuk = if (hiz > 0) 1 else 2 }
                     o < 0.14f -> y.tekBolme(sagKalsin = true)
                     o > 0.86f -> y.tekBolme(sagKalsin = false)
                     else -> y.bolmeOrani = YERLESIMLER.firstOrNull { kotlin.math.abs(it - o) < 0.045f } ?: o.coerceIn(0.2f, 0.8f)
@@ -381,11 +399,14 @@ private fun Serit(e: MainActivity, goster: Boolean, modifier: Modifier) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SekmeSayaciKucuk(e: MainActivity, boyut: Dp = 48.dp) {
     val sayi = e.sekmeler.sekmeler.size
     Box(
-        Modifier.size(boyut).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = sekmeleriAc(e))
+        Modifier.size(boyut).clip(RoundedCornerShape(12.dp))
+            .combinedClickable(role = Role.Button, onClick = sekmeleriAc(e),
+                onLongClick = if (e.genisEkran) ({ e.ui.yerlesim = true }) else null, onLongClickLabel = "Yerleşim")
             .semantics { contentDescription = "Sekmeler: $sayi açık" },
         contentAlignment = Alignment.Center,
     ) {
@@ -404,20 +425,39 @@ private val YERLESIMLER = listOf(1f / 3f, 0.5f, 2f / 3f)
  * Dokun: hazır yerleşimler menüsü. Çift dokun: eşitle.
  */
 @Composable
-private fun Ayirici(e: MainActivity, x: Dp, basla: () -> Unit, surukle: (Float) -> Unit, birak: () -> Unit, vazgec: () -> Unit) {
+private fun Ayirici(e: MainActivity, x: Dp, basla: () -> Unit, surukle: (Float) -> Unit, birak: (Float) -> Unit, vazgec: () -> Unit) {
     val y = e.sekmeler
     var menu by remember { mutableStateOf(false) }
     Box(
         Modifier.offset(x = x - 14.dp).width(28.dp).fillMaxHeight()
             .pointerInput(Unit) {
+                // Hız parmağın TOPLAM yolundan ölçülür (tutamak da kaydığı için yerel konum işe yaramaz).
+                // Kısa bir harekette hız ölçer yeterli nokta toplayamaz: ortalama hız da (yol / süre) bakılır.
+                val iz = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                var yol = 0f
+                var bas = 0L
+                var son = 0L
                 detectHorizontalDragGestures(
-                    onDragStart = { basla() },
-                    onDragEnd = { birak() },
+                    onDragStart = { iz.resetTracking(); yol = 0f; bas = 0L; basla() },
+                    onDragEnd = {
+                        val sure = (son - bas).coerceAtLeast(16L)
+                        val ortalama = yol / sure * 1000f
+                        val anlik = iz.calculateVelocity().x
+                        birak(if (kotlin.math.abs(ortalama) > kotlin.math.abs(anlik)) ortalama else anlik)
+                    },
                     onDragCancel = { vazgec() },
-                ) { c, dx -> c.consume(); surukle(dx) }
+                ) { c, dx ->
+                    if (bas == 0L) bas = c.previousUptimeMillis
+                    son = c.uptimeMillis
+                    yol += dx; iz.addPosition(c.uptimeMillis, androidx.compose.ui.geometry.Offset(yol, 0f)); c.consume(); surukle(dx)
+                }
             }
-            .pointerInput(Unit) { detectTapGestures(onTap = { menu = true }, onDoubleTap = { y.bolmeOrani = 0.5f }) }
-            .semantics { contentDescription = "Bölme ayırıcı: sürükle, dokununca yerleşimler, çift dokununca eşitle" },
+            // Dokun / uzun bas: yerleşim paneli. Çift dokun: odaktaki bölme tam ekran (tekrar: geri).
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { e.ui.yerlesim = true }, onLongPress = { e.ui.yerlesim = true },
+                    onDoubleTap = { y.buyuk = if (y.odakYan) 2 else 1 })
+            }
+            .semantics { contentDescription = "Bölme ayırıcı: sürükle; hızlı fırlat: bir bölme öne; dokun: yerleşimler; çift dokun: tam ekran" },
         contentAlignment = Alignment.Center,
     ) {
         // Tutamak: ortada yuvarlak, kolay görülür.
@@ -543,5 +583,134 @@ private fun HizliDugme(ikon: ImageVector, metin: String, modifier: Modifier, onC
     ) {
         Icon(ikon, null, tint = Renk.Yazi, modifier = Modifier.size(20.dp))
         Text(metin, color = Renk.Yazi, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+
+/** Bir bölme tam ekrandayken öbürü kenarda bekler: dokun ya da içeri çek → eski yerleşime dön; uzun bas → yerleşim paneli. */
+@Composable
+private fun KenarTutamagi(e: MainActivity, sagda: Boolean, oteki: Sekme, modifier: Modifier) {
+    val y = e.sekmeler
+    val sekil = if (sagda) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
+    Column(
+        modifier.width(34.dp).height(140.dp).shadow(10.dp, sekil).clip(sekil).background(Color(0xFF202024))
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { y.buyuk = 0 }, onLongPress = { e.ui.yerlesim = true })
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { c, dx -> c.consume(); if ((sagda && dx < -8f) || (!sagda && dx > 8f)) y.buyuk = 0 }
+            }
+            .semantics { contentDescription = "Öbür bölme: ${oteki.gorunenBaslik}. Dokun: iki bölmeye dön" },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        val ikon = e.app.ikonlar.ikon(oteki.adres)
+        Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(if (ikon != null) Color.White else Color(0xFF3A3A40)),
+            contentAlignment = Alignment.Center) {
+            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp))
+            else Text(harf(oteki), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        Icon(if (sagda) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+            tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
+    }
+}
+
+/** Yerleşim seçeneği: oran (iki bölme) ya da tek/büyük bölme. */
+private data class Yerlesim(val ad: String, val sol: Float, val buyuk: Int = 0)
+
+private val YERLESIM_SECENEKLERI = listOf(
+    Yerlesim("Eşit", 0.5f), Yerlesim("Sol geniş", 2f / 3f), Yerlesim("Sağ geniş", 1f / 3f),
+    Yerlesim("Sol öne", 1f, buyuk = 1), Yerlesim("Sağ öne", 0f, buyuk = 2),
+)
+
+/**
+ * İki bölme yerleşim paneli (Windows'taki döşeme gibi): küçük ekran çizimlerinden biri
+ * seçilir; altta öbür bölmeye konacak sayfa (son kullanılanlar, önizlemeli) seçilir.
+ * Ayırıcıya dokununca / uzun basınca, sekme düğmesine uzun basınca ya da menüden açılır.
+ */
+@Composable
+fun YerlesimPaneli(e: MainActivity, kapat: () -> Unit) {
+    val y = e.sekmeler
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f))
+        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { kapat() },
+        contentAlignment = Alignment.Center) {
+        val sekil = RoundedCornerShape(28.dp)
+        Column(
+            Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(20.dp).shadow(24.dp, sekil).clip(sekil)
+                .background(Renk.Murekkep.copy(alpha = 0.95f))
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Yerleşim", color = Renk.Yazi, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (y.bolunmus) {
+                    androidx.compose.material3.TextButton(onClick = { y.buyuk = 0; y.bolmeleriDegistir(); kapat() }) { Text("Yer değiştir", color = Renk.Yazi) }
+                    androidx.compose.material3.TextButton(onClick = { y.tekBolme(sagKalsin = y.odakYan); kapat() }) { Text("Tek bölme", color = Renk.Yazi) }
+                }
+            }
+            // Döşeme seçenekleri: her biri küçük bir ekran çizimi.
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                YERLESIM_SECENEKLERI.forEach { d ->
+                    val secili = y.bolunmus && (if (d.buyuk != 0) y.buyuk == d.buyuk else y.buyuk == 0 && kotlin.math.abs(y.bolmeOrani - d.sol) < 0.03f)
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (secili) Renk.Panel2 else Color.Transparent)
+                        .clickable {
+                            if (d.buyuk != 0) { if (!y.bolunmus) y.yanYanaAc(y.sonKullanilanDiger()); y.buyuk = d.buyuk }
+                            else y.yerlesimUygula(d.sol)
+                            kapat()
+                        }.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().aspectRatio(1.45f).clip(RoundedCornerShape(10.dp)).border(1.5.dp, Renk.Cizgi, RoundedCornerShape(10.dp)).padding(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val dolu = Renk.Yazi.copy(alpha = if (secili) 0.85f else 0.55f)
+                            val bos = Renk.Yazi.copy(alpha = 0.14f)
+                            when (d.buyuk) {
+                                1 -> { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(dolu)); Box(Modifier.width(5.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(bos)) }
+                                2 -> { Box(Modifier.width(5.dp).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(bos)); Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(dolu)) }
+                                else -> {
+                                    Box(Modifier.weight(d.sol).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(dolu))
+                                    Box(Modifier.weight(1f - d.sol).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(dolu.copy(alpha = dolu.alpha * 0.6f)))
+                                }
+                            }
+                        }
+                        Text(d.ad, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+            }
+            // Öbür bölmede ne olsun: son kullanılan sayfalar (önizlemeli) ya da yeni sekme.
+            val odakta = y.odakta
+            val adaylar = y.sekmeler.filter { it.id != odakta?.id && !it.gizli && it.adres.startsWith("http") }
+                .sortedByDescending { it.sonKullanim }.take(10)
+            Text(if (y.bolunmus) "Öbür bölmeye" else "Yanına aç", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Column(Modifier.width(120.dp).clip(RoundedCornerShape(14.dp)).background(Renk.Panel)
+                        .clickable { if (y.bolunmus) y.yanaKoy(y.yeni(goster = false)) else y.yanYanaAc(); y.buyuk = 0; kapat() }) {
+                        Box(Modifier.fillMaxWidth().height(84.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Add, null, tint = Renk.Yazi, modifier = Modifier.size(28.dp))
+                        }
+                        Text("Yeni sekme", color = Renk.Yazi, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
+                    }
+                }
+                items(adaylar.size) { i ->
+                    val s = adaylar[i]
+                    Column(Modifier.width(120.dp).clip(RoundedCornerShape(14.dp)).background(Renk.Panel)
+                        .clickable { if (y.bolunmus) y.yanaKoy(s) else y.yanYanaAc(s); y.buyuk = 0; kapat() }) {
+                        Box(Modifier.fillMaxWidth().height(84.dp).background(Renk.Panel2), contentAlignment = Alignment.Center) {
+                            val o = s.onizleme
+                            val ikon = e.app.ikonlar.ikon(s.adres)
+                            if (o != null) androidx.compose.foundation.Image(o, null, Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+                            else if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(32.dp))
+                            else Text(harf(s), color = Renk.Yazi, fontSize = 18.sp)
+                        }
+                        Text(s.gorunenBaslik, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(8.dp))
+                    }
+                }
+            }
+            Text("İpucu: ayırıcıyı hızla bir yana fırlat → öbür bölme öne çıkar; kenardaki tutamağa dokun → geri. Çift dokun: tam ekran.",
+                color = Renk.Soluk, fontSize = 12.sp)
+        }
     }
 }

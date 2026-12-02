@@ -142,6 +142,8 @@ class ArayuzDurumu {
     var adresOdakli by mutableStateOf(false)
     /** Açık QR penceresinin adresi. */
     var qr by mutableStateOf<String?>(null)
+    /** İki bölme yerleşim paneli (Windows döşeme gibi) açık mı. */
+    var yerlesim by mutableStateOf(false)
 }
 
 @Composable
@@ -725,8 +727,8 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
             satir {
                 Kutucuk(Icons.Filled.Fullscreen, if (e.tamEkranKipi) "Tam ekr. çık" else "Tam ekran", secili = e.tamEkranKipi,
                     onClick = kapat { e.tamEkranKipi = !e.tamEkranKipi })
-                if (e.genisEkran) Kutucuk(Icons.Filled.VerticalSplit, if (e.sekmeler.bolunmus) "Tek bölme" else "Yan yana", secili = e.sekmeler.bolunmus,
-                    onClick = kapat { if (e.sekmeler.bolunmus) e.sekmeler.yanYanaKapat() else e.sekmeler.yanYanaAc() })
+                if (e.genisEkran) Kutucuk(Icons.Filled.VerticalSplit, "Yerleşim", secili = e.sekmeler.bolunmus,
+                    onClick = kapat { ui.yerlesim = true })
                 if (e.genisEkran && e.sekmeler.bolunmus) Kutucuk(Icons.Filled.SwapHoriz, "Yer değiştir", onClick = kapat { e.sekmeler.bolmeleriDegistir() })
                 else if (e.sekmeler.kapananlar.isNotEmpty()) Kutucuk(Icons.Filled.Restore, "Geri aç", onClick = kapat { e.sekmeler.geriAc() })
             }

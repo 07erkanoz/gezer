@@ -209,8 +209,42 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         odakYan = false
     }
 
+    /**
+     * Geçici büyütme (iki bölme korunur): 0 yok, 1 sol bölme tam ekran, 2 sağ bölme tam ekran.
+     * Ayırıcıyı hızla bir yana fırlatınca ya da çift dokununca; kenardaki tutamakla geri döner.
+     */
+    private var _buyuk by androidx.compose.runtime.mutableIntStateOf(0)
+    var buyuk: Int
+        get() = if (bolunmus) _buyuk else 0
+        set(d) {
+            _buyuk = d
+            // Öne çıkan bölme odak alır (adres çubuğu, menü onu yönetir).
+            if (d == 1) odakYan = false else if (d == 2) odakYan = true
+        }
+
+    /** Odaktaki dışında, en son kullanılan sayfa (yan bölme için akıllı seçim). */
+    fun sonKullanilanDiger(): Sekme? = sekmeler.filter { it.id != etkinId && it.id != yanId && !it.gizli && it.adres.startsWith("http") }
+        .maxByOrNull { it.sonKullanim }
+
+    /** Yerleşim panelinden: iki bölme bu oranla (yoksa son kullanılan sayfa yana açılır). */
+    fun yerlesimUygula(oran: Float) {
+        buyuk = 0
+        if (!bolunmus) yanYanaAc(sonKullanilanDiger())
+        bolmeOrani = oran
+        kaydet()
+    }
+
+    /** Yan bölmeye bu sekmeyi koy (yoksa iki bölme aç). */
+    fun yanaKoy(s: Sekme) {
+        buyuk = 0
+        if (s.id == etkinId) { bolmeleriDegistir(); return }
+        onizlemeAl(yan); yanId = s.id; odakYan = true
+        kaydet()
+    }
+
     /** Tek bölmeye dön: `sagKalsin` ise sağdaki sekme kalır, değilse soldaki. */
     fun tekBolme(sagKalsin: Boolean) {
+        buyuk = 0
         val y = yan ?: return
         if (sagKalsin) etkinId = y.id
         yanId = null
