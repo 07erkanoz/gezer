@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.QrCode2
@@ -231,11 +232,13 @@ fun AdresCubugu(
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // VPN açıkken kilit yerine VPN kilidi (yeşil): trafiğin VPN'den geçtiği bir bakışta görünsün.
+        val vpn = e.vpnAcik && !odakli && adres.isNotBlank()
         Icon(
-            when { odakli || adres.isBlank() -> Icons.Filled.Search; guvenli -> Icons.Filled.Lock; else -> Icons.Filled.Language },
-            if (guvenli) "Güvenli bağlantı" else null,
-            tint = Renk.Soluk,
-            modifier = Modifier.size(15.dp),
+            when { odakli || adres.isBlank() -> Icons.Filled.Search; vpn -> Icons.Filled.VpnLock; guvenli -> Icons.Filled.Lock; else -> Icons.Filled.Language },
+            when { vpn -> "VPN açık" + if (guvenli) ", güvenli bağlantı" else ""; guvenli -> "Güvenli bağlantı"; else -> null },
+            tint = if (vpn) Color(0xFF2E9D5B) else Renk.Soluk,
+            modifier = Modifier.size(if (vpn) 16.dp else 15.dp),
         )
         BasicTextField(
             value = if (odakli) deger else TextFieldValue(kisa),

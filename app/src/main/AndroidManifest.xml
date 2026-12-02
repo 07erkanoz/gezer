@@ -24,6 +24,8 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Cloudflare 1.1.1.1 (WARP) kurulu mu: Ayarlar'daki VPN satırı için -->
+        <package android:name="com.cloudflare.onedotonedotonedotone" />
     </queries>
 
     <application

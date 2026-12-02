@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
@@ -266,6 +267,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         AnahtarSatiri("Gizli sekmeleri kilitle",
             "Uygulamadan çıkıp dönünce gizli sekmeler parmak izi ya da ekran kilidiyle açılır.", a.gizliKilit) { a.gizliKilitSec(it) }
         VarsayilanSatiri(e)
+        VpnSatiri(e)
         GuncellemeBolumu(e)
         Text("Kullanılmayan sekmeleri arşivle", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 6.dp))
@@ -975,6 +977,30 @@ private fun VarsayilanSatiri(e: MainActivity) {
                 color = Renk.Soluk, fontSize = 12.sp)
         }
         if (!varsayilan) TextButton(onClick = { e.varsayilanYap() }) { Text("Gezer yap", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/**
+ * Ayarlar › VPN: Gezer kendi VPN'ini taşımaz; telefonda açık bir VPN (önerilen:
+ * Cloudflare 1.1.1.1 WARP, ücretsiz) varsa Gezer'in trafiği de ondan geçer.
+ */
+@Composable
+private fun VpnSatiri(e: MainActivity) {
+    val kurulu = remember(e.vpnAcik) { e.warpKurulu() }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(Icons.Filled.VpnLock, null, tint = if (e.vpnAcik) Color(0xFF2E9D5B) else Renk.Soluk, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (e.vpnAcik) "VPN açık" else "VPN kapalı", color = Renk.Yazi, fontSize = 15.sp)
+            Text(when {
+                e.vpnAcik -> "Gezer'in trafiği telefondaki VPN'den geçiyor."
+                kurulu -> "1.1.1.1 kurulu. Açıp WARP'ı başlatınca Gezer de ondan geçer."
+                else -> "Ücretsiz Cloudflare 1.1.1.1 (WARP) ile bağlantını şifreleyebilirsin."
+            }, color = Renk.Soluk, fontSize = 12.sp)
+        }
+        TextButton(onClick = { e.warpAc() }) {
+            Text(if (kurulu) "1.1.1.1'i aç" else "Mağazadan yükle", color = Renk.Yazi, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

@@ -228,6 +228,7 @@ class MainActivity : FragmentActivity() {
         // Gizli sekmeler diske yazılmaz; uygulama onlar açıkken kapandıysa kalan gizli oturum verisi şimdi silinir.
         motor.gizliVeriyiSil(acilis = true)
         guncelleyici.gerekirseDenetle(app.ayarlar.guncellemeDenetle)
+        getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(agIzleyici)
         sekmeler.geriYukle()
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
         niyetIsle(intent)
@@ -289,6 +290,33 @@ class MainActivity : FragmentActivity() {
         kilitAtla = true
         runCatching { sesTanima.launch(niyet) }.onFailure { bildir("Bu telefonda konuşma tanıma yok.") }
     }
+
+    /** Telefonda bir VPN (ör. 1.1.1.1 WARP) etkin mi: ağ değiştikçe güncellenir. */
+    var vpnAcik by mutableStateOf(false)
+        private set
+
+    private val agIzleyici = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(ag: android.net.Network, y: android.net.NetworkCapabilities) {
+            val v = y.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+            runOnUiThread { vpnAcik = v }
+        }
+        override fun onLost(ag: android.net.Network) { runOnUiThread { vpnAcik = false } }
+    }
+
+    /** 1.1.1.1 uygulaması kuruluysa açar, değilse Play Store'daki sayfasına götürür. */
+    fun warpAc() {
+        kilitAtla = true
+        val ac = packageManager.getLaunchIntentForPackage(WARP_PAKETI)
+        if (ac != null) { startActivity(ac); return }
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$WARP_PAKETI"))) }
+            .onFailure {
+                // Play Store yok (ör. Google'sız telefon): mağaza sayfası Gezer'de açılır.
+                ui.panel = com.erkanoz.gezer.ui.Panel.YOK
+                sekmeler.yeni("https://play.google.com/store/apps/details?id=$WARP_PAKETI")
+            }
+    }
+
+    fun warpKurulu() = packageManager.getLaunchIntentForPackage(WARP_PAKETI) != null
 
     /** Gezer varsayılan tarayıcı mı. */
     fun varsayilanMi(): Boolean = getSystemService(android.app.role.RoleManager::class.java)
@@ -457,10 +485,14 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(agIzleyici) }
         sekmeler.sekmeler.forEach { s -> s.webView?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() } }
         super.onDestroy()
     }
 }
+
+/** Cloudflare 1.1.1.1 (WARP) uygulamasının paket adı. */
+const val WARP_PAKETI = "com.cloudflare.onedotonedotonedotone"
 
 /** Adres çubuğuna yazılan: adres mi, arama mı? */
 fun girdiyiAdreseCevir(girdi: String): String {
