@@ -73,12 +73,26 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** WebView kaydırma olayı. `y`: sayfanın üstünden uzaklık. */
+    /** Parmak ekranda mı, en son ne zaman kalktı: yalnız kullanıcının kaydırması çubuğu oynatır. */
+    var parmakBasili = false
+    var parmakKalkti = 0L
+    private var birikim = 0
+
+    /**
+     * WebView kaydırma olayı. `y`: sayfanın üstünden uzaklık.
+     * Sayfanın kendi kaydırmaları (çapa, betik, yeniden düzen) yok sayılır;
+     * aynı yönde belli bir mesafe birikmeden çubuk açılıp kapanmaz.
+     */
     fun kaydirildi(dy: Int, y: Int) {
+        val yogunluk = resources.displayMetrics.density
+        if (y <= (4 * yogunluk).toInt()) { cubukGizli = false; birikim = 0; return }
+        val kullanici = parmakBasili || android.os.SystemClock.uptimeMillis() - parmakKalkti < 1500
+        if (!kullanici || dy == 0) return
+        if ((dy > 0) != (birikim > 0)) birikim = 0
+        birikim += dy
         when {
-            y <= 8 -> cubukGizli = false
-            dy > 14 -> cubukGizli = true
-            dy < -14 -> cubukGizli = false
+            birikim > 56 * yogunluk && y > 96 * yogunluk -> { cubukGizli = true; birikim = 0 }
+            birikim < -28 * yogunluk -> { cubukGizli = false; birikim = 0 }
         }
     }
 
@@ -163,6 +177,10 @@ class MainActivity : FragmentActivity() {
     fun temaUygula(koyu: Boolean) {
         if (koyu == koyuTema) return
         koyuTema = koyu
+        sayfaTemasiniYenile()
+    }
+
+    fun sayfaTemasiniYenile() {
         sekmeler.sekmeler.forEach { s -> s.webView?.let { motor.temaUygula(it) } }
     }
 

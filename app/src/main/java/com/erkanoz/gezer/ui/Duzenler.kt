@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -101,7 +102,8 @@ fun DuvarKagidi(a: Ayarlar, modifier: Modifier) {
 /** Hazır duvar kâğıdı: zemin + iç içe geçen yumuşak radyal lekeler. */
 @Composable
 fun HazirDuvarCizimi(d: com.erkanoz.gezer.ayar.HazirDuvar, modifier: Modifier) {
-    androidx.compose.foundation.Canvas(modifier.background(d.zemin)) {
+    // Lekeler alandan büyük: kırpılmazsa yan yana görünümde öteki bölmenin üstüne taşar.
+    androidx.compose.foundation.Canvas(modifier.clipToBounds().background(d.zemin)) {
         val uzun = maxOf(size.width, size.height)
         d.lekeler.forEach { l ->
             val merkez = Offset(l.x * size.width, l.y * size.height)
@@ -120,8 +122,8 @@ fun HazirDuvarCizimi(d: com.erkanoz.gezer.ayar.HazirDuvar, modifier: Modifier) {
  * Gezer'in kökü (Safari + Opera):
  *  - Sayfa(lar) bütün ekranı kaplar; kontroller altta YÜZEN tek bir şerittir.
  *    Açık ekranda şerit odaktaki bölmenin altında ortalanır.
- *  - Aşağı kaydırınca şerit VE Android'in durum/gezinme çubukları gizlenir:
- *    gerçek tam ekran. Yukarı kaydırınca hepsi döner.
+ *  - Aşağı kaydırınca şerit gizlenir, yukarı kaydırınca döner. Android'in durum
+ *    çubukları kaydırmayla değişmez (sayfa boyu oynamasın): sayfa açıkken gizli.
  *  - MASA (yarı katlı, menteşe yatay): sayfa üstte, kontroller altta.
  *  - Yeni sekmede duvar kâğıdı durum çubuğunun arkası dahil her yeri kaplar.
  */
@@ -142,10 +144,15 @@ fun TarayiciEkrani(e: MainActivity) {
     val anaPalet = LocalPalet.current
     // Yeni sekmede şerit hiç gizlenmez (kaydırılacak sayfa yok).
     val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || e.tamEkranKipi
+    // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
+    // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
+    // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
+    val gorunenler = listOfNotNull(y.etkin, if (genis && !masa) y.yan else null)
+    val sistemGizli = e.tamEkranKipi || (a.durumGizle && !masa && gorunenler.any { !it.baslangicSayfasi })
     val tamEkranVideo = e.tamEkranVar
     SideEffect {
         e.genisEkran = genis && !masa
-        e.sistemCubuklari(gizli)
+        e.sistemCubuklari(sistemGizli)
         e.sistemSimgeleri(if (duvarTam) a.duvarKoyu else if (gizliKok) true else anaPalet.koyu)
         e.gizliGorunur(gizliEkranda)
         if (tamEkranVideo) e.masaVideoDuzeni(masa, k?.bounds?.top ?: 0, k?.bounds?.bottom ?: 0)
@@ -171,7 +178,7 @@ fun TarayiciEkrani(e: MainActivity) {
         if (duvarTam) DuvarKagidi(a, Modifier.fillMaxSize())
         CompositionLocalProvider(LocalDuvarKokte provides duvarTam) {
             // Tam ekranda çentik payı da bırakılmaz: yalnız (görünürse) sistem çubukları ve klavye.
-            val kenar = if (gizli) WindowInsets.systemBars.union(WindowInsets.ime) else WindowInsets.safeDrawing
+            val kenar = if (sistemGizli) WindowInsets.systemBars.union(WindowInsets.ime) else WindowInsets.safeDrawing
             Box(Modifier.fillMaxSize().windowInsetsPadding(kenar)) {
                 if (masa) MasaDuzeni(e, k!!) else Sayfalar(e, genis, gosterSerit = !gizli)
             }

@@ -221,6 +221,13 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         }
         if (a.resim != null) TextButton(onClick = { e.duvarResmiSec() }) { Text("Başka resim seç", color = Renk.Yazi) }
         Spacer(Modifier.height(6.dp))
+        Text("Görünüm", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        AnahtarSatiri("Sayfalarda durum çubuğunu gizle",
+            "Site açıkken saat ve pil çubuğu gizli kalır; görmek için ekranın üstünden aşağı kaydır.", a.durumGizle) { a.durumGizleSec(it) }
+        AnahtarSatiri("Sayfaları koyulaştır",
+            "Uygulama koyu temadayken siteler de koyu açılır; koyu görünümü olmayanlar koyulaştırılır. Kapalıyken her site kendi açık renginde açılır. Yeni açılan sekmelerde geçerli olur.", a.sayfaKoyu) {
+            a.sayfaKoyuSec(it); e.sayfaTemasiniYenile()
+        }
         Text("Gizlilik", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         AnahtarSatiri("Reklam ve izleyici engelleyici",
             "${e.app.engelleyici.sayi} reklam ağı ve izleyici. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }

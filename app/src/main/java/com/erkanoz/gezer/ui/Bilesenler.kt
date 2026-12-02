@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -578,71 +579,91 @@ private fun Kutucuk(ikon: ImageVector, metin: String, etkin: Boolean = true, sec
 }
 
 /**
- * ⋮ menüsü: ince çubuklarda yer kaplamasın diye seyrek kullanılanlar burada.
- * Üstte sık kullanılan sayfa işleri kutucuk olarak, altta liste.
+ * ⋮ menüsü: kısa tutulur. Üstte simge şeridi, altında dörderli kutucuklar.
+ * Sayfa işleri yalnız bir sayfa açıkken görünür; nadir işler (tam ekran,
+ * yan yana) duruma göre tek satırda.
  */
 @Composable
 fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Color = Color.Transparent) {
     var acik by remember { mutableStateOf(false) }
+    var yaziAcik by remember { mutableStateOf(false) }
     val s = e.sekmeler.odakta
     val adres = s?.adres.orEmpty()
     val sayfa = adres.startsWith("http") && s?.webView != null
     val suren = e.app.indirmeler.surenSayisi
     Box {
-        IkonDugme(Icons.Filled.MoreVert, "Menü", { acik = true }, boyut = boyut, zemin = zemin, rozet = suren > 0)
+        IkonDugme(Icons.Filled.MoreVert, "Menü", { acik = true; yaziAcik = false }, boyut = boyut, zemin = zemin, rozet = suren > 0)
         DropdownMenu(expanded = acik, onDismissRequest = { acik = false }) {
-            @Composable
-            fun oge(metin: String, ikon: ImageVector? = null, eylem: () -> Unit) = DropdownMenuItem(
-                text = { Text(metin) },
-                leadingIcon = ikon?.let { { Icon(it, null) } },
-                onClick = { acik = false; eylem() },
-            )
             fun kapat(eylem: () -> Unit): () -> Unit = { acik = false; eylem() }
-            Row(Modifier.padding(horizontal = 6.dp)) {
-                Kutucuk(Icons.AutoMirrored.Filled.ArrowForward, "İleri", s?.ileriGidebilir == true, onClick = kapat { s?.webView?.goForward() })
-                Kutucuk(Icons.Filled.Refresh, "Yenile", sayfa, onClick = kapat { s?.webView?.reload() })
+            @Composable
+            fun satir(icerik: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+                Row(Modifier.padding(horizontal = 6.dp), content = icerik)
+
+            // Simge şeridi
+            Row(Modifier.padding(horizontal = 8.dp).width(300.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                IkonDugme(Icons.AutoMirrored.Filled.ArrowForward, "İleri", kapat { s?.webView?.goForward() }, etkin = s?.ileriGidebilir == true)
+                IkonDugme(Icons.Filled.Refresh, "Yenile", kapat { s?.webView?.reload() }, etkin = sayfa)
                 val kayitli = e.app.yerImleri.kayitli(adres)
-                Kutucuk(if (kayitli) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (kayitli) "Kayıtlı" else "Yer imi", sayfa,
-                    secili = kayitli, onClick = kapat {
-                        if (kayitli) e.app.yerImleri.cikar(adres) else e.app.yerImleri.ekle(s?.gorunenBaslik.orEmpty(), adres)
-                    })
-                Kutucuk(Icons.Filled.Share, "Paylaş", sayfa, onClick = kapat { e.paylas(adres, s?.gorunenBaslik.orEmpty()) })
+                IkonDugme(if (kayitli) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, if (kayitli) "Yer iminden çıkar" else "Yer imi ekle",
+                    kapat { if (kayitli) e.app.yerImleri.cikar(adres) else e.app.yerImleri.ekle(s?.gorunenBaslik.orEmpty(), adres) }, etkin = sayfa)
+                IkonDugme(Icons.Filled.Search, "Sayfada bul", kapat { s?.bulAcik = true }, etkin = sayfa)
+                IkonDugme(Icons.Filled.Share, "Paylaş", kapat { e.paylas(adres, s?.gorunenBaslik.orEmpty()) }, etkin = sayfa)
             }
-            Row(Modifier.padding(horizontal = 6.dp)) {
-                Kutucuk(Icons.Filled.Search, "Sayfada bul", sayfa, onClick = kapat { s?.bulAcik = true })
-                Kutucuk(Icons.AutoMirrored.Filled.MenuBook, "Okuma", sayfa, secili = s?.okuma != null, onClick = kapat { s?.let { e.motor.okumaModu(it) } })
-                Kutucuk(Icons.Filled.Translate, "Çevir", sayfa, onClick = kapat { s?.let { e.motor.cevir(it) } })
-                Kutucuk(Icons.Filled.Print, "PDF/Yazdır", sayfa, onClick = kapat { s?.let { e.yazdir(it) } })
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
+            satir {
+                Kutucuk(Icons.Filled.Add, "Yeni sekme", onClick = kapat { e.sekmeler.yeni() })
+                Kutucuk(Icons.Filled.VisibilityOff, "Gizli sekme", onClick = kapat { e.sekmeler.yeni(gizli = true) })
+                Kutucuk(Icons.Filled.History, "Geçmiş", onClick = kapat { ui.panel = Panel.GECMIS })
+                Kutucuk(Icons.Filled.Download, if (suren > 0) "İndirme ($suren)" else "İndirmeler", onClick = kapat { ui.panel = Panel.INDIRMELER })
             }
-            Row(Modifier.padding(horizontal = 6.dp)) {
-                Kutucuk(Icons.Filled.Screenshot, "Görüntü", sayfa, onClick = kapat { s?.let { e.motor.ekranGoruntusu(it) } })
-                Kutucuk(Icons.Filled.CollectionsBookmark, "Koleksiyon", sayfa, onClick = kapat { ui.koleksiyonaEkle = s; ui.panel = Panel.KOLEKSIYONLAR })
-                Kutucuk(Icons.Filled.EditNote, "Not", sayfa, onClick = kapat { s?.notAcik = true })
-                Kutucuk(Icons.Filled.Computer, "Masaüstü", sayfa, secili = s?.masaustu == true, onClick = kapat { s?.let { e.motor.masaustuDegistir(it) } })
+            satir {
+                Kutucuk(Icons.Filled.Bookmarks, "Yer imleri", onClick = kapat { ui.panel = Panel.YERIMLERI })
+                Kutucuk(Icons.Filled.CollectionsBookmark, "Koleksiyon", onClick = kapat { ui.koleksiyonaEkle = null; ui.panel = Panel.KOLEKSIYONLAR })
+                Kutucuk(Icons.Filled.Key, "Şifreler", onClick = kapat { ui.panel = Panel.KASA })
+                Kutucuk(Icons.Filled.Settings, "Ayarlar", onClick = kapat { ui.panel = Panel.GORUNUM })
             }
             if (sayfa && s != null) {
-                YaziBoyutuSatiri(e, s)
-                EngelSatiri(e, s)
-            }
-            androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
-            oge("Yeni sekme", Icons.Filled.Add) { e.sekmeler.yeni() }
-            oge("Yeni gizli sekme", Icons.Filled.VisibilityOff) { e.sekmeler.yeni(gizli = true) }
-            if (e.sekmeler.kapananlar.isNotEmpty()) oge("Kapanan sekmeyi aç", Icons.Filled.Restore) { e.sekmeler.geriAc() }
-            oge(if (e.tamEkranKipi) "Tam ekrandan çık" else "Tam ekran", Icons.Filled.Fullscreen) { e.tamEkranKipi = !e.tamEkranKipi }
-            if (e.genisEkran) {
-                oge(if (e.sekmeler.bolunmus) "Yan yanayı kapat" else "Yan yana aç", Icons.Filled.VerticalSplit) {
-                    if (e.sekmeler.bolunmus) e.sekmeler.yanYanaKapat() else e.sekmeler.yanYanaAc()
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
+                satir {
+                    Kutucuk(Icons.AutoMirrored.Filled.MenuBook, "Okuma", secili = s.okuma != null, onClick = kapat { e.motor.okumaModu(s) })
+                    Kutucuk(Icons.Filled.Translate, "Çevir", onClick = kapat { e.motor.cevir(s) })
+                    Kutucuk(Icons.Filled.FormatSize, "Yazı %${e.app.ayarlar.yaziBoyutu(s.alan)}", secili = yaziAcik, onClick = { yaziAcik = !yaziAcik })
+                    EngelKutucugu(e, s)
                 }
-                if (e.sekmeler.bolunmus) oge("Bölmeleri yer değiştir", Icons.Filled.SwapHoriz) { e.sekmeler.bolmeleriDegistir() }
+                if (yaziAcik) YaziBoyutuSatiri(e, s)
+                satir {
+                    Kutucuk(Icons.Filled.EditNote, "Not", onClick = kapat { s.notAcik = true })
+                    Kutucuk(Icons.Filled.LibraryAdd, "Koleksiyona", onClick = kapat { ui.koleksiyonaEkle = s; ui.panel = Panel.KOLEKSIYONLAR })
+                    Kutucuk(Icons.Filled.Screenshot, "Görüntü", onClick = kapat { e.motor.ekranGoruntusu(s) })
+                    Kutucuk(Icons.Filled.Print, "PDF", onClick = kapat { e.yazdir(s) })
+                }
             }
             androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
-            oge("Geçmiş", Icons.Filled.History) { ui.panel = Panel.GECMIS }
-            oge(if (suren > 0) "İndirmeler ($suren sürüyor)" else "İndirmeler", Icons.Filled.Download) { ui.panel = Panel.INDIRMELER }
-            oge("Yer imleri", Icons.Filled.Bookmarks) { ui.panel = Panel.YERIMLERI }
-            oge("Koleksiyonlar", Icons.Filled.CollectionsBookmark) { ui.koleksiyonaEkle = null; ui.panel = Panel.KOLEKSIYONLAR }
-            oge("Şifre kasası", Icons.Filled.Key) { ui.panel = Panel.KASA }
-            oge("Ayarlar", Icons.Filled.Settings) { ui.panel = Panel.GORUNUM }
+            satir {
+                if (sayfa && s != null) Kutucuk(Icons.Filled.Computer, "Masaüstü", secili = s.masaustu, onClick = kapat { e.motor.masaustuDegistir(s) })
+                Kutucuk(Icons.Filled.Fullscreen, if (e.tamEkranKipi) "Tam ekr. çık" else "Tam ekran", secili = e.tamEkranKipi,
+                    onClick = kapat { e.tamEkranKipi = !e.tamEkranKipi })
+                if (e.genisEkran) Kutucuk(Icons.Filled.VerticalSplit, if (e.sekmeler.bolunmus) "Tek bölme" else "Yan yana", secili = e.sekmeler.bolunmus,
+                    onClick = kapat { if (e.sekmeler.bolunmus) e.sekmeler.yanYanaKapat() else e.sekmeler.yanYanaAc() })
+                if (e.genisEkran && e.sekmeler.bolunmus) Kutucuk(Icons.Filled.SwapHoriz, "Yer değiştir", onClick = kapat { e.sekmeler.bolmeleriDegistir() })
+                else if (e.sekmeler.kapananlar.isNotEmpty()) Kutucuk(Icons.Filled.Restore, "Geri aç", onClick = kapat { e.sekmeler.geriAc() })
+            }
         }
+    }
+}
+
+/** Menüde: engelleyici bu sitede açık mı, kaç istek kesildi. Dokununca bu site için açar/kapatır. */
+@Composable
+private fun EngelKutucugu(e: MainActivity, s: Sekme) {
+    val a = e.app.ayarlar
+    val alan = s.alan
+    var acik by remember(alan) { mutableStateOf(!a.engelIstisna(alan)) }
+    if (!a.engelle) { Kutucuk(Icons.Filled.Shield, "Engel kapalı", etkin = false) {}; return }
+    Kutucuk(Icons.Filled.Shield, if (acik) "Engel ${s.engellenen}" else "Engel kapalı", secili = acik) {
+        acik = !acik
+        a.engelIstisnaSec(alan, !acik)
+        e.motor.engelleyiciGuncelle(s)
+        s.webView?.reload()
     }
 }
 
@@ -659,28 +680,6 @@ private fun YaziBoyutuSatiri(e: MainActivity, s: Sekme) {
             modifier = Modifier.width(44.dp).clickable { yuzde = 100; e.motor.yaziBoyutu(s, 100) },
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         IkonDugme(Icons.Filled.Add, "Büyüt", { yuzde = (yuzde + 10).coerceAtMost(250); e.motor.yaziBoyutu(s, yuzde) }, boyut = 36.dp)
-    }
-}
-
-/** Menüde: engelleyici bu sitede açık mı, kaç istek kesildi. */
-@Composable
-private fun EngelSatiri(e: MainActivity, s: Sekme) {
-    val a = e.app.ayarlar
-    if (!a.engelle) return
-    val alan = s.alan
-    var acik by remember(alan) { mutableStateOf(!a.engelIstisna(alan)) }
-    Row(Modifier.padding(start = 16.dp, end = 12.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Shield, null, tint = Renk.Soluk, modifier = Modifier.size(20.dp))
-        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-            Text("Reklam engelleyici", color = Renk.Yazi, fontSize = 14.sp)
-            Text(if (acik) "${s.engellenen} istek engellendi" else "Bu sitede kapalı", color = Renk.Soluk, fontSize = 11.sp)
-        }
-        androidx.compose.material3.Switch(checked = acik, onCheckedChange = { yeni ->
-            acik = yeni
-            a.engelIstisnaSec(alan, !yeni)
-            e.motor.engelleyiciGuncelle(s)
-            s.webView?.reload()
-        }, modifier = Modifier.padding(start = 8.dp))
     }
 }
 

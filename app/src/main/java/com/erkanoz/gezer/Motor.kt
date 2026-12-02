@@ -87,7 +87,12 @@ class Motor(
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun kur(s: Sekme): WebView {
-        val wv = GezerWebView(e, s)
+        // WebView sitelere "prefers-color-scheme"i bağlamın temasından (isLightTheme) bildirir.
+        // Uygulamanın teması koyu olduğu için açık bir tema sarmalayıcısı verilir; yoksa
+        // koyu görünümü olan her site (Google gibi) kendiliğinden koyu açılır.
+        val koyu = e.koyuTema && app.ayarlar.sayfaKoyu
+        val wv = GezerWebView(android.view.ContextThemeWrapper(e,
+            if (koyu) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar), s)
         // Gizli sekme: ayrı profil (kendi çerezleri, depolaması, önbelleği). Başka hiçbir şeyden ÖNCE.
         if (s.gizli) {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -115,6 +120,7 @@ class Motor(
             if (s.gizli && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) cacheMode = WebSettings.LOAD_NO_CACHE
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        kimlikBilgisi(wv)
         temaUygula(wv)
         wv.webViewClient = Istemci()
         wv.webChromeClient = KromIstemci()
@@ -126,7 +132,10 @@ class Motor(
         }
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
-            if (olay.actionMasked == MotionEvent.ACTION_DOWN) sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) }
+            when (olay.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { e.parmakBasili = true; sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) } }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis() }
+            }
             false
         }
         wv.setOnLongClickListener { uzunBasma(wv) }
@@ -197,10 +206,34 @@ class Motor(
 
     fun unuttur(wv: WebView) { engelSitesi.remove(wv) }
 
-    /** Koyu temada sayfalar: siteler koyu temasını kullanır, yoksa WebView koyulaştırır. */
+    /**
+     * Sayfalar kendi görünümleriyle açılır. Yalnız ayarlarda "sayfaları koyulaştır"
+     * açıksa ve uygulama koyu temadaysa WebView koyulaştırır.
+     */
     fun temaUygula(wv: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING))
-            androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, e.koyuTema)
+            androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, e.koyuTema && app.ayarlar.sayfaKoyu)
+    }
+
+    /**
+     * Google gibi siteler gömülü tarayıcıyı yalnız kimlik metninden değil, istemci
+     * ipuçlarından (Sec-CH-UA: "Android WebView") ve X-Requested-With başlığından
+     * (uygulama paket adı) da tanır. İstemci ipuçları Chrome gibi görünür. Başlık listesi
+     * her WebView sürümünde uygulanmıyor (134'te başlık yine gidiyor); yenilerde kapanır.
+     */
+    private fun kimlikBilgisi(wv: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        runCatching {
+            val eski = androidx.webkit.WebSettingsCompat.getUserAgentMetadata(wv.settings)
+            val surum = Regex("Chrome/([\\d.]+)").find(kimlik)?.groupValues?.get(1) ?: eski.fullVersion ?: return
+            fun marka(ad: String, tam: String) = androidx.webkit.UserAgentMetadata.BrandVersion.Builder()
+                .setBrand(ad).setMajorVersion(if (tam.contains('.')) tam.substringBefore('.') else tam).setFullVersion(tam).build()
+            val markalar = listOf(marka("Chromium", surum), marka("Google Chrome", surum), marka("Not.A/Brand", "99.0.0.0"))
+            androidx.webkit.WebSettingsCompat.setUserAgentMetadata(wv.settings,
+                androidx.webkit.UserAgentMetadata.Builder(eski).setBrandVersionList(markalar).setFullVersion(surum).build())
+        }
     }
 
     // ── GEZİNME ──────────────────────────────────────────────────────────────

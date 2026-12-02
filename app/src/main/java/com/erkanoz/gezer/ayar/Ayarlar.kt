@@ -113,6 +113,16 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun engelleSec(b: Boolean) { engelle = b; t.edit().putBoolean("engelle", b).apply() }
 
+    /** Sitesi koyu tema sunmasa da sayfalar koyulaştırılsın (yalnız uygulama koyu temadayken). */
+    var sayfaKoyu by mutableStateOf(t.getBoolean("sayfaKoyu", false))
+        private set
+    fun sayfaKoyuSec(b: Boolean) { sayfaKoyu = b; t.edit().putBoolean("sayfaKoyu", b).apply() }
+
+    /** Sayfa açıkken durum ve gezinme çubukları gizli kalsın (kaydırmayla değişmez). */
+    var durumGizle by mutableStateOf(t.getBoolean("durumGizle", true))
+        private set
+    fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
+
     /** Kullanılmayan sekmeleri arşive kaldırma süresi (gün); 0: kapalı. */
     var arsivGun by mutableIntStateOf(t.getInt("arsivGun", 0))
         private set
