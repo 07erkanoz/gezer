@@ -265,6 +265,13 @@ fun AdresCubugu(
             if (yazilan.isNotBlank() && yazilan != adres) {
                 val oneriler = remember(yazilan) { oneriler(e, yazilan) }
                 if (oneriler.isNotEmpty()) OneriListesi(oneriler) { git(it) }
+                // Yazılan, ilk önerinin alan adının başıysa (ör. "soz" → sozcu.com.tr) o sayfa önden getirilir.
+                val aday = oneriler.firstOrNull()?.adres?.takeIf {
+                    yazilan.length >= 3 && gorunenAdres(it).startsWith(yazilan.trim(), ignoreCase = true)
+                }
+                androidx.compose.runtime.LaunchedEffect(aday) {
+                    if (aday != null) { kotlinx.coroutines.delay(300); e.motor.onYukle(aday) }
+                }
             }
         } else {
             if (etiket != null)

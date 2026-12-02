@@ -121,6 +121,7 @@ class Motor(
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         kimlikBilgisi(wv)
+        hizAyarlari(wv)
         temaUygula(wv)
         wv.webViewClient = Istemci()
         wv.webChromeClient = KromIstemci()
@@ -144,6 +145,7 @@ class Motor(
         }
         uyap.kur(wv)
         formYardimcisiniKur(wv)
+        kaydirmaIzleyicisiniKur(wv)
         return wv
     }
 
@@ -213,6 +215,57 @@ class Motor(
     fun temaUygula(wv: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING))
             androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, e.koyuTema && app.ayarlar.sayfaKoyu)
+    }
+
+    /**
+     * Hız: geri/ileri önbelleği (geri dönülen sayfa yeniden yüklenmez, anında gelir),
+     * sitelerin kendi önden yükleme kurallarına izin (speculation rules), görünürken
+     * ekran dışını da önceden çizme (kaydırmada beyaz boşluk olmaz). Arka plandaki
+     * sekmenin süreci bellek darlığında kapatılabilir; dönülünce yeniden yüklenir.
+     */
+    @SuppressLint("RequiresFeature")
+    @OptIn(androidx.webkit.WebSettingsCompat.ExperimentalBackForwardCacheSettings::class,
+        androidx.webkit.WebSettingsCompat.ExperimentalSpeculativeLoading::class)
+    private fun hizAyarlari(wv: WebView) {
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE))
+                androidx.webkit.WebSettingsCompat.setBackForwardCacheEnabled(wv.settings, true)
+        }
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SPECULATIVE_LOADING))
+                androidx.webkit.WebSettingsCompat.setSpeculativeLoadingStatus(wv.settings,
+                    androidx.webkit.WebSettingsCompat.SPECULATIVE_LOADING_PRERENDER_ENABLED)
+        }
+        runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER)) androidx.webkit.WebSettingsCompat.setOffscreenPreRaster(wv.settings, true) }
+        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        if (BuildConfig.DEBUG) android.util.Log.d("GezerHiz", listOf(WebViewFeature.BACK_FORWARD_CACHE, WebViewFeature.SPECULATIVE_LOADING,
+            WebViewFeature.OFF_SCREEN_PRERASTER, WebViewFeature.PROFILE_URL_PREFETCH).joinToString { "$it=" + WebViewFeature.isFeatureSupported(it) })
+    }
+
+    private var onYuklenen: String? = null
+    private var onYuklemeIptal: android.os.CancellationSignal? = null
+
+    /**
+     * Adres çubuğunda yazılanın en olası sonucu (geçmişte bu yazıyla başlayan site):
+     * sayfa önden getirilir, Enter'a basınca önbellekten gelir. Gizli sekmede yapılmaz.
+     */
+    @SuppressLint("RequiresFeature")
+    @OptIn(androidx.webkit.Profile.ExperimentalUrlPrefetch::class)
+    fun onYukle(adres: String) {
+        if (adres == onYuklenen || !adres.startsWith("https://")) return
+        if (sekmeler.odakta?.gizli == true) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROFILE_URL_PREFETCH) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        onYuklenen = adres
+        onYuklemeIptal?.cancel()
+        val iptal = android.os.CancellationSignal().also { onYuklemeIptal = it }
+        runCatching {
+            androidx.webkit.ProfileStore.getInstance().getProfile(androidx.webkit.Profile.DEFAULT_PROFILE_NAME)
+                ?.prefetchUrlAsync(adres, iptal, e.mainExecutor, object : androidx.webkit.OutcomeReceiverCompat<Void, androidx.webkit.PrefetchException> {
+                    override fun onResult(result: Void?) {}
+                    override fun onError(error: androidx.webkit.PrefetchException) {}
+                })
+        }
     }
 
     /**
@@ -674,6 +727,33 @@ class Motor(
     }
 
     // ── GİRİŞ FORMLARI ve ŞİFRE KASASI ───────────────────────────────────────
+
+    /**
+     * Uygulama gibi çalışan sitelerde (AvukatOS, Gmail, panolar) sayfanın kendisi
+     * kaymaz; içindeki listeler kayar ve WebView bunu bildirmez. Sayfaya konan küçük
+     * betik, içteki her kaymanın miktarını (kare başına toplu) Gezer'e iletir;
+     * adres çubuğu bunlara da göre gizlenip açılır.
+     */
+    private fun kaydirmaIzleyicisiniKur(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addWebMessageListener(wv, "gezerKaydir", setOf("*")) { view, mesaj, _, anaCerceve, _ ->
+            if (!anaCerceve || sekmeler.odakta?.webView !== view) return@addWebMessageListener
+            val p = mesaj.data?.split(',') ?: return@addWebMessageListener
+            @Suppress("DEPRECATION") val yogunluk = view.scale // CSS pikseli → ekran pikseli
+            val dy = ((p.getOrNull(0)?.toDoubleOrNull() ?: return@addWebMessageListener) * yogunluk).toInt()
+            val y = ((p.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * yogunluk).toInt()
+            e.kaydirildi(dy, y)
+        }
+        WebViewCompat.addDocumentStartJavaScript(wv, ICTEN_KAYDIRMA, setOf("*"))
+    }
+
+    private val ICTEN_KAYDIRMA = "(function(){if(window.__gezerKaydir||!window.gezerKaydir)return;window.__gezerKaydir=1;" +
+        "var son=new WeakMap(),bek=0,ust=0,kare=0;" +
+        "document.addEventListener('scroll',function(o){var t=o.target;" +
+        "if(!t||t===document||t===document.documentElement||t===document.body||typeof t.scrollTop!=='number')return;" +
+        "var y=t.scrollTop,e=son.get(t);son.set(t,y);if(e===undefined||t.clientHeight<window.innerHeight*0.4)return;" +
+        "bek+=y-e;ust=y;if(!kare)kare=requestAnimationFrame(function(){kare=0;if(bek){gezerKaydir.postMessage(bek+','+ust);bek=0;}});},true);})()"
 
     private fun formYardimcisiniKur(wv: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
