@@ -1,5 +1,7 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,12 +79,13 @@ fun SekmeSecici(e: MainActivity, yanYana: Boolean, altta: Boolean, kokGenislik: 
         val sekil = RoundedCornerShape(18.dp)
         // Seçici, alttaki şeridin bulunduğu bölmenin ortasında açılır (yan yanayken sol ya da sağ).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        val genislik = minOf(maxWidth - 16.dp, 340.dp)
+        // Izgara: kapakta tam genişlik, açık ekranda bölmenin üstünde geniş bir kart.
+        val genislik = minOf(maxWidth - 16.dp, 760.dp)
         val sol = (maxWidth * merkezOrani - genislik / 2).coerceIn(8.dp, maxWidth - genislik - 8.dp)
         Column(
             Modifier.align(if (altta) Alignment.BottomStart else Alignment.TopStart)
                 .padding(start = sol, top = if (altta) 0.dp else 50.dp, bottom = if (altta) 74.dp else 0.dp)
-                .width(genislik).heightIn(max = 440.dp)
+                .width(genislik).heightIn(max = maxHeight * 0.78f)
                 // Sürüklerken liste görünmez olur ama hareket sürsün diye ağaçta kalır.
                 .graphicsLayer { alpha = if (surukleniyor) 0f else 1f }
                 .shadow(14.dp, sekil).clip(sekil).background(Renk.Panel).border(1.dp, Renk.Cizgi, sekil),
@@ -98,17 +101,30 @@ fun SekmeSecici(e: MainActivity, yanYana: Boolean, altta: Boolean, kokGenislik: 
             if (yanYana) Text("Yan yana açmak için basılı tut ve sürükle", color = Renk.Soluk, fontSize = 12.sp,
                 modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
             var yeniGrupIcin by remember { mutableStateOf<Sekme?>(null) }
-            LazyColumn(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            val izgara = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+            // Odaktaki sekme görünür olsun.
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                val i = y.sekmeler.filter { it.grup == null }.indexOfFirst { it.id == y.odakta?.id }
+                if (i > 0) izgara.scrollToItem(i)
+            }
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
+                state = izgara,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 // Önce grupsuzlar, sonra her grup bir başlık altında (daraltılabilir).
                 items(y.sekmeler.filter { it.grup == null }, key = { it.id }) { s ->
-                    SeciciSatiri(e, s, yanYana, kokGenislik) { yeniGrupIcin = s }
+                    SeciciKarti(e, s, yanYana, kokGenislik) { yeniGrupIcin = s }
                 }
                 y.gruplar.forEach { g ->
                     val uyeler = y.sekmeler.filter { it.grup == g }
                     val kapali = g in y.kapaliGruplar
-                    item(key = "grup:$g") { GrupBasligi(e, g, uyeler.size, kapali) }
+                    item(key = "grup:$g", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { GrupBasligi(e, g, uyeler.size, kapali) }
                     if (!kapali) items(uyeler, key = { it.id }) { s ->
-                        SeciciSatiri(e, s, yanYana, kokGenislik, girintili = true) { yeniGrupIcin = s }
+                        SeciciKarti(e, s, yanYana, kokGenislik) { yeniGrupIcin = s }
                     }
                 }
             }
@@ -168,14 +184,18 @@ private fun YeniGrupPenceresi(vazgec: () -> Unit, tamam: (String) -> Unit) {
     )
 }
 
+
+
+/** Izgaradaki sekme kartı: sayfanın önizlemesi, simge, başlık, kapat. */
 @Composable
-private fun SeciciSatiri(e: MainActivity, s: Sekme, yanYana: Boolean, kokGenislik: Int, girintili: Boolean = false, yeniGrup: () -> Unit) {
+private fun SeciciKarti(e: MainActivity, s: Sekme, yanYana: Boolean, kokGenislik: Int, yeniGrup: () -> Unit) {
     var grupMenusu by remember { mutableStateOf(false) }
     val ui = e.ui
     val y = e.sekmeler
     var konum by remember { mutableStateOf(Offset.Zero) }
     val odakta = s.id == y.odakta?.id
     val bolmede = y.bolunmus && (s.id == y.etkinId || s.id == y.yanId)
+    val kilitli = s.gizli && e.gizliKilitli
     val surukle = if (!yanYana) Modifier else Modifier.pointerInput(s.id) {
         detectDragGesturesAfterLongPress(
             onDragStart = { o -> ui.suruklenen = s; ui.surukKonum = konum + o },
@@ -188,31 +208,45 @@ private fun SeciciSatiri(e: MainActivity, s: Sekme, yanYana: Boolean, kokGenisli
             onDragCancel = { ui.suruklenen = null },
         )
     }
-    Row(
-        Modifier.fillMaxWidth().padding(start = if (girintili) 18.dp else 6.dp, end = 6.dp).height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (odakta) Renk.Panel2 else Renk.Panel)
+    val sekil = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(sekil)
+            .background(if (s.gizli) androidx.compose.ui.graphics.Color(0xFF2A2730) else Renk.Panel2)
+            .border(if (odakta) 2.dp else 0.dp, if (odakta) Renk.Yazi else androidx.compose.ui.graphics.Color.Transparent, sekil)
             .onGloballyPositioned { konum = it.positionInRoot() }
             .then(surukle)
-            .clickable(role = Role.Button) { y.goster(s); ui.panel = Panel.YOK }
-            .padding(start = 10.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .clickable(role = Role.Button) { y.goster(s); ui.panel = Panel.YOK },
     ) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(if (odakta) Renk.Panel else Renk.Panel2)
-            .then(if (s.gizli) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Gruba al") { grupMenusu = true }),
-            contentAlignment = Alignment.Center) {
-            GrupMenusu(e, s, grupMenusu, { grupMenusu = false }, yeniGrup)
-            if (s.gizli) Icon(Icons.Filled.VisibilityOff, "Gizli", tint = Renk.Yazi, modifier = Modifier.size(14.dp))
-            else Text(harf(s), color = Renk.Yazi, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val ikon = if (kilitli || s.gizli) null else e.app.ikonlar.ikon(s.adres)
+            Box(Modifier.size(26.dp).clip(CircleShape).background(if (ikon != null) androidx.compose.ui.graphics.Color.White else Renk.Panel)
+                .then(if (s.gizli) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Gruba al") { grupMenusu = true }),
+                contentAlignment = Alignment.Center) {
+                GrupMenusu(e, s, grupMenusu, { grupMenusu = false }, yeniGrup)
+                when {
+                    s.gizli -> Icon(Icons.Filled.VisibilityOff, "Gizli", tint = Renk.Yazi, modifier = Modifier.size(14.dp))
+                    ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp))
+                    else -> Text(harf(s), color = Renk.Yazi, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text(if (kilitli) "Gizli sekme" else s.gorunenBaslik, color = Renk.Yazi, fontSize = 12.sp,
+                fontWeight = if (odakta) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (bolmede) Icon(Icons.Filled.VerticalSplit, "Bölmede açık", tint = Renk.Soluk, modifier = Modifier.size(14.dp))
+            IkonDugme(Icons.Filled.Close, "Sekmeyi kapat", { y.kapat(s) }, boyut = 36.dp, renk = Renk.Soluk)
         }
-        Column(Modifier.weight(1f)) {
-            val kilitli = s.gizli && e.gizliKilitli
-            Text(if (kilitli) "Gizli sekme" else s.gorunenBaslik, color = Renk.Yazi, fontSize = 14.sp, fontWeight = if (odakta) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (s.alan.isNotBlank() && !kilitli) Text(s.alan, color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+        Box(Modifier.fillMaxWidth().aspectRatio(0.82f).padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Renk.Panel), contentAlignment = Alignment.Center) {
+            val o = s.onizleme
+            when {
+                kilitli -> Icon(Icons.Filled.VisibilityOff, null, tint = Renk.Soluk, modifier = Modifier.size(32.dp))
+                o != null -> androidx.compose.foundation.Image(o, s.gorunenBaslik, Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+                s.adres.isBlank() -> Icon(Icons.Filled.Add, null, tint = Renk.Soluk, modifier = Modifier.size(32.dp))
+                else -> Text(s.alan.ifBlank { "?" }, color = Renk.Soluk, fontSize = 13.sp, maxLines = 2,
+                    modifier = Modifier.padding(10.dp))
+            }
         }
-        if (bolmede) Icon(Icons.Filled.VerticalSplit, "Bölmede açık", tint = Renk.Soluk, modifier = Modifier.size(16.dp))
-        IkonDugme(Icons.Filled.Close, "Sekmeyi kapat", { y.kapat(s) }, boyut = 36.dp, renk = Renk.Soluk)
     }
-    Spacer(Modifier.height(2.dp))
 }

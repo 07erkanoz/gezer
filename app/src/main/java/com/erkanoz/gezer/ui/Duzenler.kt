@@ -197,14 +197,14 @@ fun TarayiciEkrani(e: MainActivity) {
                 ui.suruklenen?.let { BirakmaAlanlari(it, ui.surukKonum, g) }
             }
         }
-        if (panelAcik) UstKatman({ ui.panel = Panel.YOK }) { PanelKatmani(e, ui, genis && !masa) }
+        if (panelAcik) UstKatman({ ui.panel = Panel.YOK }, bulanik = true) { PanelKatmani(e, ui, genis && !masa) }
         ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
     }
 }
 
 /** Tam ekran, saydam, karartmasız ayrı pencere. Geri tuşu `kapat`ı çağırır. */
 @Composable
-fun UstKatman(kapat: () -> Unit, icerik: @Composable () -> Unit) {
+fun UstKatman(kapat: () -> Unit, bulanik: Boolean = false, icerik: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = kapat,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -235,6 +235,11 @@ fun UstKatman(kapat: () -> Unit, icerik: @Composable () -> Unit) {
                     isAppearanceLightNavigationBars = !koyu
                 }
                 w.setDimAmount(0f)
+                // Panellerin arkasında sayfa buzlu cam gibi görünür (Android 12+, cihaz destekliyorsa).
+                if (bulanik && android.os.Build.VERSION.SDK_INT >= 31 && w.windowManager.isCrossWindowBlurEnabled) {
+                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    w.attributes = w.attributes.apply { blurBehindRadius = 48 }
+                }
                 w.setWindowAnimations(0)
                 w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
             }

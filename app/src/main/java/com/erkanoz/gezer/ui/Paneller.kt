@@ -1,5 +1,6 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.ui.draw.shadow
@@ -103,11 +104,33 @@ import com.erkanoz.gezer.kasa.Kayit
 import com.erkanoz.gezer.sekme.Sekme
 import com.erkanoz.gezer.sekme.alanAdi
 
-/** Paneller tam ekran açılır; geniş ekranda içerik ortada sınırlı genişlikte durur. */
+/**
+ * Paneller sayfanın üstünde yüzen bir yaprak olarak açılır: arkada sayfa buzlu ve
+ * kararmış görünür, yaprak aşağıdan kayarak gelir. Kapakta (dar) tam genişlik alt
+ * yaprak, açık ekranda ortada yuvarlak köşeli kart. Boşluğa dokununca kapanır.
+ */
 @Composable
 fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
-    Box(Modifier.fillMaxSize().background(Renk.Murekkep).windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.Companion.safeDrawing), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.fillMaxSize().widthIn(max = if (genis && ui.panel != Panel.SEKMELER) 760.dp else 4000.dp)) {
+    val gorunur = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
+        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { ui.panel = Panel.YOK }
+        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.Companion.safeDrawing),
+        contentAlignment = if (genis) Alignment.Center else Alignment.BottomCenter) {
+        androidx.compose.animation.AnimatedVisibility(
+            visibleState = gorunur,
+            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260)) { it / 6 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+        ) {
+        val sekil = if (genis) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        Column(
+            Modifier.then(if (genis) Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(0.92f) else Modifier.fillMaxWidth().fillMaxHeight(0.94f))
+                .shadow(24.dp, sekil).clip(sekil).background(Renk.Murekkep.copy(alpha = 0.94f))
+                // Yaprağın içine dokunmak kapatmasın.
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
+        ) {
+            if (!genis) Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Renk.Cizgi))
+            }
             when (ui.panel) {
                 Panel.GORUNUM -> GorunumPaneli(e, ui)
                 Panel.INDIRMELER -> IndirmelerPaneli(e, ui)
@@ -117,6 +140,7 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
                 Panel.KOLEKSIYONLAR -> KoleksiyonlarPaneli(e, ui)
                 Panel.YOK, Panel.SEKMELER -> Unit
             }
+        }
         }
     }
 }
@@ -403,8 +427,10 @@ private fun GecmisSatiri(baslik: String, adres: String, saat: String, ikon: andr
             .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Renk.Panel2), contentAlignment = Alignment.Center) {
+        val siteIkonu = if (ikon == null) (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.erkanoz.gezer.GezerApp).ikonlar.ikon(adres) else null
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(if (siteIkonu != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
             if (ikon != null) Icon(ikon, null, tint = Renk.Yazi, modifier = Modifier.size(18.dp))
+            else if (siteIkonu != null) androidx.compose.foundation.Image(siteIkonu, null, Modifier.size(22.dp))
             else Text(alanAdi(adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontWeight = FontWeight.Bold)
         }
         Column(Modifier.weight(1f)) {
