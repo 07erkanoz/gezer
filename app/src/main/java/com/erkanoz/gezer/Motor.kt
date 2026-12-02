@@ -88,6 +88,9 @@ class Motor(
 
     /** Son dokunuşun başladığı yükseklik (aşağı çekişi ölçmek için). */
     private var basY = 0f
+    /** Parmağın son yüksekliği; sayfa üstten taştığı anki yükseklik (yenileme çekişi buradan ölçülür). */
+    private var sonY = 0f
+    internal var tasmaY = 0f
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun kur(s: Sekme): WebView {
@@ -141,16 +144,18 @@ class Motor(
         wv.setOnTouchListener { _, olay ->
             when (olay.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    e.parmakBasili = true; basY = olay.y
+                    e.parmakBasili = true; basY = olay.y; sonY = olay.y
                     sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it); it.usttenTasti = false; it.cekis = 0f }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val fark = olay.y - basY
+                    sonY = olay.y
                     val yog = wv.resources.displayMetrics.density
                     // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
                     if ((e.cubukGizli || e.sayfadaYaziliyor) && fark > 56 * yog) { e.cubukGizli = false; e.sayfadaYaziliyor = false }
                     // Aşağı çekip yenileme: yalnız sayfa en üstten taştıysa (harita gibi sürüklenen sayfalar taşmaz).
-                    sekmeler.bul(wv)?.let { s -> if (s.usttenTasti) s.cekis = (fark / (120 * yog)).coerceIn(0f, 1.2f) }
+                    // Yalnız sayfa en üste dayandıktan SONRA çekilen yol sayılır; 200 dp'de dolar.
+                    sekmeler.bul(wv)?.let { s -> if (s.usttenTasti) s.cekis = ((olay.y - tasmaY) / (200 * yog)).coerceIn(0f, 1.2f) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis()
@@ -572,7 +577,7 @@ class Motor(
         /** Sayfa en üstteyken aşağı çekilince WebView "taştı" der: yenileme çekişi buna bağlı. */
         override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
             super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
-            if (clampedY && scrollY <= 0 && e.parmakBasili) sekme.usttenTasti = true
+            if (clampedY && scrollY <= 0 && e.parmakBasili && !sekme.usttenTasti) { sekme.usttenTasti = true; tasmaY = sonY }
         }
 
         /** Klavye açıkken geri tuşu (klavyeyi kapatır): yazı bitti, şerit geri gelsin. */
