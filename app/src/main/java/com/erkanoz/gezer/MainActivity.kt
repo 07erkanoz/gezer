@@ -39,6 +39,29 @@ class MainActivity : FragmentActivity() {
     lateinit var app: GezerApp
     lateinit var sekmeler: SekmeYoneticisi
     lateinit var motor: Motor
+    /** AvukatOS sözleşmesi: hatırlatma, takvim, bildirim, imza kodu, paylaşılan dosyalar. */
+    val avukatos by lazy { com.erkanoz.gezer.avukatos.AvukatosKoprusu(this) }
+
+    /**
+     * Bildirim izni (Android 13+): bir kez sorulur. `gerekli` (hatırlatma, imza kodu): izin daha
+     * önce reddedildiyse sessiz kalınmaz; söylenir ve telefonun bildirim ayarı açılır.
+     */
+    fun bildirimIzniIste(gerekli: Boolean = false) {
+        val izin = android.Manifest.permission.POST_NOTIFICATIONS
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, izin) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val t = getSharedPreferences("gezer", MODE_PRIVATE)
+        if (t.getBoolean("bildirimSoruldu", false)) {
+            if (gerekli) {
+                bildir("Gezer'in bildirim izni kapalı: hatırlatma gösterilemez. Açman için ayar açılıyor.")
+                kilitAtla = true
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }
+            }
+            return
+        }
+        t.edit().putBoolean("bildirimSoruldu", true).apply()
+        androidIzniIste(arrayOf(izin)) {}
+    }
     lateinit var uyap: UyapKoprusu
 
     /** Telefonun katlama durumu (kapalıyken yok). */
@@ -259,6 +282,13 @@ class MainActivity : FragmentActivity() {
     /** Başka uygulamadan açılan bağlantı ya da arama. */
     private fun niyetIsle(i: Intent?) {
         if (i?.action == INDIRMELERI_AC) { ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER; return }
+        // "AvukatOS'a ekle": başka uygulamadan paylaşılan PDF/resim dosyaları.
+        if ((i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) && i.type?.startsWith("text/") != true) {
+            @Suppress("DEPRECATION")
+            val uriler = if (i.action == Intent.ACTION_SEND_MULTIPLE) i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+                else listOfNotNull(i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+            if (uriler.isNotEmpty()) { ui.panel = com.erkanoz.gezer.ui.Panel.YOK; avukatos.dosyalariAl(uriler); return }
+        }
         val adres = when (i?.action) {
             Intent.ACTION_VIEW -> i.data?.toString()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             Intent.ACTION_WEB_SEARCH -> i.getStringExtra(SearchManager.QUERY)?.let { aramaAdresi(it) }

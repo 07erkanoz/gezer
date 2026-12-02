@@ -167,6 +167,7 @@ class Motor(
             if (sekmeler.odakta?.webView === wv) e.kaydirildi(y - eskiY, y)
         }
         uyap.kur(wv)
+        e.avukatos.kur(wv)
         formYardimcisiniKur(wv)
         kaydirmaIzleyicisiniKur(wv)
         indirmeYakalayicisiniKur(wv)

@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- AvukatOS süre/duruşma hatırlatmaları: alarm ve telefon yeniden başlayınca geri kurma -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -73,6 +76,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Başka uygulamadan PDF/resim: "AvukatOS'a ekle" (dosya seçimi AvukatOS'ta) -->
+            <intent-filter android:label="AvukatOS'a ekle">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
             <!-- Herhangi bir uygulamada metin seçince "Gezer'de ara" -->
             <intent-filter android:label="Gezer'de ara">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -89,6 +100,15 @@
         <receiver
             android:name=".guncelleme.GuncellemeAlici"
             android:exported="false" />
+
+        <receiver
+            android:name=".avukatos.AvukatosAlici"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

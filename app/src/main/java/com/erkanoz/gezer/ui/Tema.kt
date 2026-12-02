@@ -68,8 +68,8 @@ object Renk {
 }
 
 /** Yüzen şerit (Safari/Opera): yarı saydam, ince kenarlı. */
-val SeritKoyu = Color(0xFF1C1C1F).copy(alpha = 0.9f)
-val SeritAcik = Color(0xFFFFFFFF).copy(alpha = 0.92f)
+val SeritKoyu = Color(0xFF1C1C1F).copy(alpha = 0.68f)
+val SeritAcik = Color(0xFFFFFFFF).copy(alpha = 0.72f)
 
 /** Yarı saydam yüzeyler (sekme ekranı alt çubuğu vb.). */
 val CamZemin: Color @Composable @ReadOnlyComposable get() = LocalPalet.current.murekkep.copy(alpha = 0.94f)

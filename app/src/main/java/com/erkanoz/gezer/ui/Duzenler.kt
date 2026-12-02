@@ -461,7 +461,8 @@ private fun Ayirici(e: MainActivity, x: Dp, basla: () -> Unit, surukle: (Float) 
         contentAlignment = Alignment.Center,
     ) {
         // Tutamak: ortada yuvarlak, kolay görülür.
-        Box(Modifier.width(18.dp).height(64.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF2A2A2E)),
+        Box(Modifier.width(18.dp).height(64.dp).clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.42f))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(9.dp)),
             contentAlignment = Alignment.Center) {
             Box(Modifier.width(4.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.7f)))
         }
@@ -593,7 +594,8 @@ private fun KenarTutamagi(e: MainActivity, sagda: Boolean, oteki: Sekme, modifie
     val y = e.sekmeler
     val sekil = if (sagda) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
     Column(
-        modifier.width(34.dp).height(140.dp).shadow(10.dp, sekil).clip(sekil).background(Color(0xFF202024))
+        modifier.width(34.dp).height(140.dp).clip(sekil).background(Color.Black.copy(alpha = 0.45f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), sekil)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { y.buyuk = 0 }, onLongPress = { e.ui.yerlesim = true })
             }
