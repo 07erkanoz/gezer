@@ -298,12 +298,38 @@ class MainActivity : FragmentActivity() {
     var vpnAcik by mutableStateOf(false)
         private set
 
+    /** Son bilinen varsayılan ağ ve VPN durumu: değişince yarım kalan sayfalar yeniden denenir. */
+    private var sonAg: android.net.Network? = null
+    private val yenidenDene = Runnable { yarimKalanlariYenile() }
+
     private val agIzleyici = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(ag: android.net.Network, y: android.net.NetworkCapabilities) {
             val v = y.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
-            runOnUiThread { vpnAcik = v }
+            runOnUiThread {
+                val degisti = (sonAg != null && sonAg != ag) || v != vpnAcik
+                sonAg = ag
+                vpnAcik = v
+                if (degisti) agDegisti()
+            }
         }
         override fun onLost(ag: android.net.Network) { runOnUiThread { vpnAcik = false } }
+    }
+
+    /**
+     * Ağ değişti (VPN açıldı/kapandı, Wi-Fi ↔ mobil): o an yüklenen bağlantılar kopar.
+     * Chrome bunları kendisi yeniden dener; WebView denemez. Ağın oturması için kısa
+     * bir bekleme sonra hata almış ya da yarım kalmış sekmeler yeniden yüklenir.
+     */
+    private fun agDegisti() {
+        window.decorView.removeCallbacks(yenidenDene)
+        window.decorView.postDelayed(yenidenDene, 1500)
+    }
+
+    private fun yarimKalanlariYenile() {
+        sekmeler.sekmeler.forEach { s ->
+            val wv = s.webView ?: return@forEach
+            if (s.hata != null || (s.ilerleme < 100 && s.adres.startsWith("http"))) { s.hata = null; wv.reload() }
+        }
     }
 
     /** 1.1.1.1 uygulaması kuruluysa açar, değilse Play Store'daki sayfasına götürür. */
@@ -318,6 +344,10 @@ class MainActivity : FragmentActivity() {
                 sekmeler.yeni("https://play.google.com/store/apps/details?id=$WARP_PAKETI")
             }
     }
+
+    /** Kurulu Folio paketi (normal ya da LifeOS Ofis sürümü); yoksa null. */
+    fun folioPaketi(): String? = listOf("com.erkanoz.evrak_convert", "com.erkanoz.lifeos_ofis")
+        .firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
 
     fun warpKurulu() = packageManager.getLaunchIntentForPackage(WARP_PAKETI) != null
 

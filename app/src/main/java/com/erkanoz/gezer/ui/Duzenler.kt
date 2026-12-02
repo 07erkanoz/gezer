@@ -284,14 +284,32 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val genislik = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        // Sürüklerken sayfalar yeniden boyutlanmaz (takılmanın sebebi buydu): yalnız önizleme
+        // çizilir, bırakınca bir kez uygulanır. ⅓ · ½ · ⅔ noktalarına oturur; kenara itilen bölme kapanır.
+        var surukOran by remember { mutableStateOf<Float?>(null) }
         Row(Modifier.fillMaxSize()) {
             Bolme(e, sol, Modifier.weight(y.bolmeOrani).fillMaxHeight(), seritBurada = !y.odakYan, gosterSerit)
-            Ayirici(
-                surukle = { dx -> y.bolmeOrani = (y.bolmeOrani + dx / genislik).coerceIn(0.2f, 0.8f) },
-                esitle = { y.bolmeOrani = 0.5f },
-            )
+            Box(Modifier.width(6.dp).fillMaxHeight().background(Color(0xFF0B0B0D)))
             Bolme(e, sag, Modifier.weight(1f - y.bolmeOrani).fillMaxHeight(), seritBurada = y.odakYan, gosterSerit)
         }
+        surukOran?.let { BolmeOnizlemesi(it, genislik) }
+        Ayirici(
+            e = e,
+            x = with(LocalDensity.current) { ((surukOran ?: y.bolmeOrani) * genislik).toDp() },
+            basla = { surukOran = y.bolmeOrani },
+            surukle = { dx -> surukOran = ((surukOran ?: y.bolmeOrani) + dx / genislik).coerceIn(0.04f, 0.96f) },
+            birak = {
+                val o = surukOran
+                surukOran = null
+                when {
+                    o == null -> Unit
+                    o < 0.14f -> y.tekBolme(sagKalsin = true)
+                    o > 0.86f -> y.tekBolme(sagKalsin = false)
+                    else -> y.bolmeOrani = YERLESIMLER.firstOrNull { kotlin.math.abs(it - o) < 0.045f } ?: o.coerceIn(0.2f, 0.8f)
+                }
+            },
+            vazgec = { surukOran = null },
+        )
     }
 }
 
@@ -377,17 +395,73 @@ fun SekmeSayaciKucuk(e: MainActivity, boyut: Dp = 48.dp) {
     }
 }
 
-/** Bölmeler arası ince koyu aralık ve tutamak: sürükle (%20–%80), çift dokun: eşitle. */
+/** Bölme oranının oturduğu noktalar: ⅓ · ½ · ⅔. */
+private val YERLESIMLER = listOf(1f / 3f, 0.5f, 2f / 3f)
+
+/**
+ * Bölmeler arası tutamak. Görünen çizgi ince, dokunma alanı geniş (28 dp).
+ * Sürükle: oranı ayarla (ızgaraya oturur, kenara itince o bölme kapanır).
+ * Dokun: hazır yerleşimler menüsü. Çift dokun: eşitle.
+ */
 @Composable
-private fun Ayirici(surukle: (Float) -> Unit, esitle: () -> Unit) {
+private fun Ayirici(e: MainActivity, x: Dp, basla: () -> Unit, surukle: (Float) -> Unit, birak: () -> Unit, vazgec: () -> Unit) {
+    val y = e.sekmeler
+    var menu by remember { mutableStateOf(false) }
     Box(
-        Modifier.width(8.dp).fillMaxHeight().background(Color(0xFF0B0B0D))
-            .pointerInput(Unit) { detectHorizontalDragGestures { c, dx -> c.consume(); surukle(dx) } }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { esitle() }) }
-            .semantics { contentDescription = "Bölme genişliği: sürükle, çift dokununca eşitle" },
+        Modifier.offset(x = x - 14.dp).width(28.dp).fillMaxHeight()
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { basla() },
+                    onDragEnd = { birak() },
+                    onDragCancel = { vazgec() },
+                ) { c, dx -> c.consume(); surukle(dx) }
+            }
+            .pointerInput(Unit) { detectTapGestures(onTap = { menu = true }, onDoubleTap = { y.bolmeOrani = 0.5f }) }
+            .semantics { contentDescription = "Bölme ayırıcı: sürükle, dokununca yerleşimler, çift dokununca eşitle" },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.45f)))
+        // Tutamak: ortada yuvarlak, kolay görülür.
+        Box(Modifier.width(18.dp).height(64.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF2A2A2E)),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.width(4.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.7f)))
+        }
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            @Composable
+            fun oge(metin: String, eylem: () -> Unit) =
+                androidx.compose.material3.DropdownMenuItem(text = { Text(metin) }, onClick = { menu = false; eylem() })
+            oge("Eşit  ½ | ½") { y.bolmeOrani = 0.5f }
+            oge("Sol geniş  ⅔ | ⅓") { y.bolmeOrani = 2f / 3f }
+            oge("Sağ geniş  ⅓ | ⅔") { y.bolmeOrani = 1f / 3f }
+            oge("Yer değiştir") { y.bolmeleriDegistir() }
+            oge("Yalnız sol") { y.tekBolme(sagKalsin = false) }
+            oge("Yalnız sağ") { y.tekBolme(sagKalsin = true) }
+        }
+    }
+}
+
+/** Sürüklerken: yeni oranın önizlemesi (yüzde etiketleri; kenarda "kapanır" uyarısı). */
+@Composable
+private fun BolmeOnizlemesi(oran: Float, genislik: Float) {
+    val sekil = RoundedCornerShape(18.dp)
+    val oturan = YERLESIMLER.firstOrNull { kotlin.math.abs(it - oran) < 0.045f }
+    val gosterilen = oturan ?: oran
+    Row(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (sol in listOf(true, false)) {
+            val pay = if (sol) gosterilen else 1f - gosterilen
+            val kapanir = (sol && oran < 0.14f) || (!sol && oran > 0.86f)
+            Box(
+                Modifier.weight(pay.coerceAtLeast(0.001f)).fillMaxHeight().clip(sekil)
+                    .background(Color.White.copy(alpha = if (kapanir) 0.06f else 0.22f))
+                    .border(2.dp, Color.White.copy(alpha = if (kapanir) 0.3f else 0.85f), sekil),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (pay > 0.08f) Text(
+                    if (kapanir) "Kapanır" else "%${(pay * 100).roundToInt()}",
+                    color = Color(0xFF16191E), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
     }
 }
 

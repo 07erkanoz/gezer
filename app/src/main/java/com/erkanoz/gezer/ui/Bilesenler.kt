@@ -1,5 +1,9 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -410,6 +414,36 @@ fun SayfaAlani(e: MainActivity, sekme: Sekme, modifier: Modifier = Modifier) {
     Box(modifier.background(if (baslangic) Color.Transparent else Renk.Beyaz)) {
         if (baslangic) BaslangicSayfasi(e, sekme, Modifier.fillMaxSize())
         else WebIcerik(e, sekme, Modifier.fillMaxSize())
+        // Sayfa açılamadı: WebView'in boş hata sayfası yerine nedeni ve "Yeniden dene".
+        sekme.hata?.let { neden ->
+            Column(Modifier.fillMaxSize().background(Renk.Beyaz).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Filled.CloudOff, null, tint = Renk.GriYazi, modifier = Modifier.size(48.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Sayfa açılamadı", color = Renk.Koyu, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(neden, color = Renk.GriYazi, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(gorunenAdres(sekme.adres), color = Renk.GriYazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(20.dp))
+                androidx.compose.material3.Button(onClick = { sekme.hata = null; sekme.webView?.reload() },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Renk.Koyu, contentColor = Color.White)) {
+                    Text("Yeniden dene")
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Ağ değişince (VPN açılıp kapanınca) kendiliğinden yeniden denenir.", color = Renk.GriYazi, fontSize = 12.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+        // Aşağı çekip yenileme göstergesi: çekildikçe iner ve döner; dolunca bırakmak yeniler.
+        if (!baslangic && sekme.cekis > 0f) {
+            val c = sekme.cekis
+            Box(Modifier.align(Alignment.TopCenter).offset { androidx.compose.ui.unit.IntOffset(0, (c.coerceAtMost(1f) * 96.dp.roundToPx()).toInt()) }
+                .size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(if (c >= 1f) Renk.Ilerleme else Color.White),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Refresh, "Bırakınca yenilenir", tint = if (c >= 1f) Color.White else Color(0xFF2F5BE8),
+                    modifier = Modifier.size(24.dp).graphicsLayer { rotationZ = c * 300f; alpha = (0.3f + c).coerceAtMost(1f) })
+            }
+        }
         if (!baslangic && sekme.ilerleme < 100) LinearProgressIndicator(
             progress = { sekme.ilerleme / 100f },
             modifier = Modifier.fillMaxWidth().height(3.dp).align(Alignment.TopCenter),

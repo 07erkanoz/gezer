@@ -212,11 +212,13 @@ class IndirmeYoneticisi(private val ctx: Context) {
 
     // ── DOSYAYLA İŞLER ───────────────────────────────────────────────────────
 
-    fun acmaNiyeti(i: Indirme): Intent {
+    fun acmaNiyeti(i: Indirme, paket: String? = null): Intent {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.dosyalar", dosya(i))
-        val tur = i.tur.takeIf { it != "application/octet-stream" }
+        // UYAP belgesi (.udf): Android'in tür listesinde yok; Folio ve UYAP araçları bu türü tanır.
+        val tur = if (i.uzanti.equals("udf", true)) "application/x-uyap-udf"
+            else i.tur.takeIf { it != "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(i.uzanti.lowercase()) ?: "*/*"
-        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, tur).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, tur).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { paket?.let { setPackage(it) } }
     }
 
     fun paylasmaNiyeti(i: Indirme): Intent {

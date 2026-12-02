@@ -54,6 +54,7 @@ class Motor(
     private val formBetigi = e.assets.open("form.js").bufferedReader().use { it.readText() }
     private val okumaBetigi = e.assets.open("okuma.js").bufferedReader().use { it.readText() }
     private val vurguBetigi = e.assets.open("vurgu.js").bufferedReader().use { it.readText() }
+    private val indirBetigi = e.assets.open("indir.js").bufferedReader().use { it.readText() }
 
     /**
      * Chrome'un mobil kimliği. WebView kendini "; wv" ile tanıtır ve bazı
@@ -139,12 +140,25 @@ class Motor(
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
             when (olay.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { e.parmakBasili = true; basY = olay.y; sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) } }
-                // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
-                MotionEvent.ACTION_MOVE -> if ((e.cubukGizli || e.sayfadaYaziliyor) && olay.y - basY > 56 * wv.resources.displayMetrics.density) {
-                    e.cubukGizli = false; e.sayfadaYaziliyor = false
+                MotionEvent.ACTION_DOWN -> {
+                    e.parmakBasili = true; basY = olay.y
+                    sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it); it.usttenTasti = false; it.cekis = 0f }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis() }
+                MotionEvent.ACTION_MOVE -> {
+                    val fark = olay.y - basY
+                    val yog = wv.resources.displayMetrics.density
+                    // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
+                    if ((e.cubukGizli || e.sayfadaYaziliyor) && fark > 56 * yog) { e.cubukGizli = false; e.sayfadaYaziliyor = false }
+                    // Aşağı çekip yenileme: yalnız sayfa en üstten taştıysa (harita gibi sürüklenen sayfalar taşmaz).
+                    sekmeler.bul(wv)?.let { s -> if (s.usttenTasti) s.cekis = (fark / (120 * yog)).coerceIn(0f, 1.2f) }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis()
+                    sekmeler.bul(wv)?.let { s ->
+                        if (olay.actionMasked == MotionEvent.ACTION_UP && s.cekis >= 1f) wv.reload()
+                        s.cekis = 0f; s.usttenTasti = false
+                    }
+                }
             }
             false
         }
@@ -155,6 +169,7 @@ class Motor(
         uyap.kur(wv)
         formYardimcisiniKur(wv)
         kaydirmaIzleyicisiniKur(wv)
+        indirmeYakalayicisiniKur(wv)
         return wv
     }
 
@@ -360,6 +375,7 @@ class Motor(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             val s = sekmeler.bul(view) ?: return
+            s.hata = null
             s.belgeNo++
             s.engellenen = 0
             if (s.bulAcik) { view.clearMatches(); s.bulAcik = false; s.bulSonuc = 0 to 0 }
@@ -406,6 +422,19 @@ class Motor(
             val s = sekmeler.bul(view) ?: return
             if (!url.startsWith("data:")) s.adres = url
             durumuGuncelle(view, s)
+        }
+
+        /** Ana sayfa yüklenemedi (ağ, DNS, VPN geçişi...): Gezer kendi kartını gösterir. */
+        override fun onReceivedError(view: WebView, req: WebResourceRequest, hata: android.webkit.WebResourceError) {
+            if (!req.isForMainFrame) return
+            val s = sekmeler.bul(view) ?: return
+            s.hata = when (hata.errorCode) {
+                ERROR_HOST_LOOKUP -> "Sitenin adresi bulunamadı (DNS)."
+                ERROR_CONNECT, ERROR_TIMEOUT -> "Siteye bağlanılamadı."
+                ERROR_PROXY_AUTHENTICATION, ERROR_AUTHENTICATION -> "Bağlantı kimlik doğrulaması istedi."
+                ERROR_FAILED_SSL_HANDSHAKE -> "Güvenli bağlantı kurulamadı."
+                else -> hata.description?.toString()?.ifBlank { null } ?: "Sayfa yüklenemedi."
+            } + (if (e.vpnAcik) " VPN açık." else "")
         }
 
         /** Sayfa süreci çöktü ya da sistem kapattı: Gezer çökmez, sekme yeniden kurulur. */
@@ -473,7 +502,11 @@ class Motor(
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             if (!isUserGesture) return false
             val kaynak = sekmeler.bul(view)
-            val yeni = sekmeler.yeni(goster = true, yanBolmede = e.genisEkran && !sekmeler.bolunmus, gizli = kaynak?.gizli == true)
+            // Açık ekranda yeni pencere yan bölmede açılır; ekran zaten bölünmüşse açan sayfanın
+            // karşı bölmesine gider (dava dosyası solda kalır, önizleme sağda açılır).
+            val bolunmus = e.genisEkran && sekmeler.bolunmus
+            val yeni = sekmeler.yeni(goster = !bolunmus, yanBolmede = e.genisEkran && !sekmeler.bolunmus, gizli = kaynak?.gizli == true)
+            if (bolunmus) sekmeler.karsiBolmeyeKoy(yeni, kaynak)
             val wv = sekmeler.hazirla(yeni)
             (resultMsg.obj as WebView.WebViewTransport).webView = wv
             resultMsg.sendToTarget()
@@ -534,6 +567,12 @@ class Motor(
     private inner class GezerWebView(ctx: android.content.Context, val sekme: Sekme) : WebView(ctx) {
         override fun startActionMode(callback: android.view.ActionMode.Callback, type: Int): android.view.ActionMode? =
             super.startActionMode(SecimMenusu(this, callback), type)
+
+        /** Sayfa en üstteyken aşağı çekilince WebView "taştı" der: yenileme çekişi buna bağlı. */
+        override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+            super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+            if (clampedY && scrollY <= 0 && e.parmakBasili) sekme.usttenTasti = true
+        }
 
         /** Klavye açıkken geri tuşu (klavyeyi kapatır): yazı bitti, şerit geri gelsin. */
         override fun onKeyPreIme(keyCode: Int, event: android.view.KeyEvent): Boolean {
@@ -800,6 +839,58 @@ class Motor(
         "if(n!=='INPUT')return false;var y=(t.type||'text').toLowerCase();return ['button','checkbox','radio','submit','reset','file','image','range','color','hidden'].indexOf(y)<0;}" +
         "document.addEventListener('focusin',function(o){if(yazi(o.target))gezerKaydir.postMessage('odak,1');},true);" +
         "document.addEventListener('focusout',function(o){if(yazi(o.target))setTimeout(function(){if(!yazi(document.activeElement))gezerKaydir.postMessage('odak,0');},50);},true);})()"
+
+    /** Sayfanın kendi oluşturduğu dosya (blob:/data:) parça parça geliyor. */
+    private class GelenDosya(val ad: String, val tur: String, val kaynak: String, val gecici: java.io.File,
+                             val cikti: java.io.OutputStream, var yazilan: Long = 0)
+    private val gelenler = HashMap<String, GelenDosya>()
+
+    /**
+     * Web uygulamalarının bellekte oluşturup indirttiği dosyalar (AvukatOS evrakı,
+     * UDF/DOCX dilekçe, dışa aktarımlar). WebView'in indirme dinleyicisi bunlara
+     * ulaşamaz (adres hemen iptal edilir); `indir.js` dosyayı tıklama anında yakalar,
+     * burada geçici dosyaya yazılıp İndirmeler'e eklenir.
+     */
+    private fun indirmeYakalayicisiniKur(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addWebMessageListener(wv, "gezerIndir", setOf("*")) { view, mesaj, _, _, _ ->
+            val m = runCatching { JSONObject(mesaj.data ?: "") }.getOrNull() ?: return@addWebMessageListener
+            val id = m.optString("id").take(64).ifBlank { return@addWebMessageListener }
+            when (m.optString("t")) {
+                "bas" -> {
+                    if (gelenler.size > 8) return@addWebMessageListener
+                    val boyut = m.optLong("boyut")
+                    if (boyut > 500L * 1024 * 1024) { e.bildir("Dosya çok büyük (500 MB üstü)."); return@addWebMessageListener }
+                    val tur = m.optString("tur").ifBlank { "application/octet-stream" }
+                    val uzanti = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(tur)
+                    val ad = m.optString("ad").trim().take(150).ifBlank { "indirme" + (uzanti?.let { ".$it" } ?: "") }
+                    val gecici = java.io.File(e.cacheDir, "gelen-${id.filter { it.isLetterOrDigit() || it == '-' }}")
+                    gelenler[id] = GelenDosya(ad, tur, sekmeler.bul(view)?.adres.orEmpty(), gecici, gecici.outputStream().buffered())
+                    bildirimIzni()
+                    e.bildir("İndiriliyor: $ad")
+                }
+                "parca" -> {
+                    val g = gelenler[id] ?: return@addWebMessageListener
+                    runCatching {
+                        val bayt = android.util.Base64.decode(m.optString("veri"), android.util.Base64.DEFAULT)
+                        g.cikti.write(bayt); g.yazilan += bayt.size
+                    }.onFailure { gelenler.remove(id); runCatching { g.cikti.close() }; g.gecici.delete() }
+                }
+                "son" -> {
+                    val g = gelenler.remove(id) ?: return@addWebMessageListener
+                    runCatching { g.cikti.close() }
+                    e.lifecycleScope.launch {
+                        val i = app.indirmeler.yerelEkle(g.ad, g.tur, g.kaynak) { f -> g.gecici.copyTo(f, overwrite = true) }
+                        g.gecici.delete()
+                        e.bildir(if (i != null) "İndirildi: ${i.dosyaAdi}" else "Dosya kaydedilemedi.")
+                    }
+                }
+                "hata" -> gelenler.remove(id)?.let { runCatching { it.cikti.close() }; it.gecici.delete(); e.bildir("Dosya okunamadı.") }
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(wv, indirBetigi, setOf("*"))
+    }
 
     private fun formYardimcisiniKur(wv: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||

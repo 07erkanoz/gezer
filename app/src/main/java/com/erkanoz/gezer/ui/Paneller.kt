@@ -649,6 +649,9 @@ private fun IndirmeSatiri(e: MainActivity, i: Indirme) {
                 Durum.BITTI -> {
                     if (i.uzanti.equals("mht", true)) d("Aç") { e.motor.arsivAc(y.dosya(i)); e.ui.panel = Panel.YOK }
                     else d("Aç") { e.disariAc(y.acmaNiyeti(i)) }
+                    // Belgeler (UDF, PDF, Word...) Folio'da açılır: önizleme, düzenleme, PDF'e çevirme.
+                    val folio = remember { e.folioPaketi() }
+                    if (folio != null && i.uzanti.lowercase() in FOLIO_TURLERI) d("Folio'da aç") { e.disariAc(y.acmaNiyeti(i, folio)) }
                     d("Paylaş") { e.disariAc(y.paylasmaNiyeti(i)) }
                     d("Telefona kopyala") {
                         e.bildir(if (y.ortakKlasoreKopyala(i)) "İndirilenler/Gezer klasörüne kopyalandı." else "Kopyalanamadı.")
@@ -1163,3 +1166,6 @@ private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: (
         Text(ad, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
+
+/** Folio'nun açtığı belge uzantıları. */
+private val FOLIO_TURLERI = setOf("udf", "pdf", "docx", "doc", "odt", "rtf", "xlsx", "txt", "md", "html")

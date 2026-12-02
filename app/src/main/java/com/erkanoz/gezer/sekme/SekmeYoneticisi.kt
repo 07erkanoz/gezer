@@ -68,6 +68,17 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         return s
     }
 
+    /**
+     * Ekran bölünmüşken bir sayfanın açtığı pencere (önizleme, kaynak): açan sayfanın
+     * KARŞI bölmesine konur ve odak oraya geçer; açan sayfa (ör. dava dosyası) yerinde kalır.
+     */
+    fun karsiBolmeyeKoy(s: Sekme, kaynak: Sekme?) {
+        if (!bolunmus || kaynak == null) { goster(s); return }
+        if (kaynak.id == yanId) { onizlemeAl(etkin); etkinId = s.id; odakYan = false }
+        else { onizlemeAl(yan); yanId = s.id; odakYan = true }
+        kaydet()
+    }
+
     /** Sekmeyi göster: bölmelerden birinde zaten varsa yalnız odak oraya geçer. */
     fun goster(s: Sekme) {
         val simdi = System.currentTimeMillis()
@@ -196,6 +207,15 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         if (odakYan) yan?.let { etkinId = it.id }
         yanId = null
         odakYan = false
+    }
+
+    /** Tek bölmeye dön: `sagKalsin` ise sağdaki sekme kalır, değilse soldaki. */
+    fun tekBolme(sagKalsin: Boolean) {
+        val y = yan ?: return
+        if (sagKalsin) etkinId = y.id
+        yanId = null
+        odakYan = false
+        kaydet()
     }
 
     fun bolmeleriDegistir() {

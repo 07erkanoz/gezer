@@ -26,6 +26,9 @@
         </intent>
         <!-- Cloudflare 1.1.1.1 (WARP) kurulu mu: Ayarlar'daki VPN satırı için -->
         <package android:name="com.cloudflare.onedotonedotonedotone" />
+        <!-- Folio (UDF/PDF/DOCX açar, düzenler, PDF'e çevirir): İndirmeler'deki "Folio'da aç" için -->
+        <package android:name="com.erkanoz.evrak_convert" />
+        <package android:name="com.erkanoz.lifeos_ofis" />
     </queries>
 
     <application

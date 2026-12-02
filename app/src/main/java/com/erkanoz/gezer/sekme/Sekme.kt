@@ -30,6 +30,13 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var geriGidebilir by mutableStateOf(false)
     var ileriGidebilir by mutableStateOf(false)
     var onizleme by mutableStateOf<ImageBitmap?>(null)
+    /** Ana sayfa yüklenemedi: kullanıcıya gösterilecek kısa neden (null: hata yok). */
+    var hata by mutableStateOf<String?>(null)
+
+    /** Aşağı çekip yenileme: 0 (yok) … 1 (bırakınca yenilenir). */
+    var cekis by androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Bu dokunuşta sayfa en üstten taştı mı (yalnız o zaman çekiş yenilemeye sayılır). */
+    var usttenTasti = false
     /** Başka uygulamadan açıldı: geçmişi bitince geri tuşu sekmeyi kapatıp o uygulamaya döner. */
     var disaridan = false
 
