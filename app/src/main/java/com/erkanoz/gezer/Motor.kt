@@ -142,6 +142,9 @@ class Motor(
         }
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
+            // Yüzen çubuk yalnız odaktaki bölmenin dokunuşunu izler.
+            if (olay.actionMasked == MotionEvent.ACTION_DOWN) sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) }
+            if (sekmeler.odakta?.webView === wv) e.cubukDokunus(olay, wv)
             when (olay.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     e.parmakBasili = true; basY = olay.y; sonY = olay.y
@@ -158,13 +161,11 @@ class Motor(
                     sekmeler.bul(wv)?.let { s ->
                         if (s.usttenTasti) {
                             s.cekis = ((olay.y - tasmaY) / (200 * yog)).coerceIn(0f, 1.2f)
-                            // En üstte aşağı çekmek tam çubuğu getirir (tam ekranda da).
-                            if (s.cekis > 0.15f) e.cubukGizli = false
                         }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis()
+                    e.parmakBasili = false
                     sekmeler.bul(wv)?.let { s ->
                         if (olay.actionMasked == MotionEvent.ACTION_UP && s.cekis >= 1f) wv.reload()
                         s.cekis = 0f; s.usttenTasti = false
@@ -175,7 +176,7 @@ class Motor(
         }
         wv.setOnLongClickListener { uzunBasma(wv) }
         wv.setOnScrollChangeListener { _, _, y, _, eskiY ->
-            if (sekmeler.odakta?.webView === wv) e.kaydirildi(y - eskiY, y)
+            if (sekmeler.odakta?.webView === wv) e.cubukKaydirma((y - eskiY).toFloat())
         }
         uyap.kur(wv)
         e.avukatos.kur(wv)
@@ -398,7 +399,8 @@ class Motor(
             s.adres = url
             s.okuma = null
             engelleyiciGuncelle(s)
-            if (sekmeler.odakta === s) { e.cubukGizli = false; e.sayfadaYaziliyor = false }
+            // Bağlantıyla gezinmede çubuğun hâli korunur (Chrome gibi); yalnız yazma durumu sıfırlanır.
+            if (sekmeler.odakta === s) e.sayfadaYaziliyor = false
             durumuGuncelle(view, s)
             // YEDEK YOL: yönlendirme bir sebeple görülmediyse dönüş yüklenmeye başlarken yakalanır.
             if (uyap.gezinmedenOnce(s, url)) view.stopLoading()
@@ -833,9 +835,9 @@ class Motor(
             val p = mesaj.data?.split(',') ?: return@addWebMessageListener
             if (p[0] == "odak") { e.sayfadaYaziliyor = p.getOrNull(1) == "1"; return@addWebMessageListener }
             @Suppress("DEPRECATION") val yogunluk = view.scale // CSS pikseli → ekran pikseli
-            val dy = ((p.getOrNull(0)?.toDoubleOrNull() ?: return@addWebMessageListener) * yogunluk).toInt()
-            val y = ((p.getOrNull(1)?.toDoubleOrNull() ?: 0.0) * yogunluk).toInt()
-            e.kaydirildi(dy, y)
+            val dy = ((p.getOrNull(0)?.toDoubleOrNull() ?: return@addWebMessageListener) * yogunluk).toFloat()
+            // İçteki listenin kayması: yalnız parmak ekrandayken ve parmağın yolu kadar sayılır.
+            e.cubukKaydirma(dy, iceriden = true)
         }
         WebViewCompat.addDocumentStartJavaScript(wv, ICTEN_KAYDIRMA, setOf("*"))
     }

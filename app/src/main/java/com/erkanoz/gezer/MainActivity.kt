@@ -70,8 +70,29 @@ class MainActivity : FragmentActivity() {
     /** Bileşenler düzeni seçerken günceller; UYAP ve açılır pencereler okur. */
     var genisEkran = false
 
-    /** Sayfa aşağı kaydırılınca tarayıcı çubukları gizlenir, yukarı kaydırılınca döner. */
-    var cubukGizli by mutableStateOf(false)
+    /**
+     * Yüzen çubuğun hâli: 0 = tam çubuk, 1 = küçük hap. Ara değerler parmağı 1:1 izler
+     * (Chrome'un kaydırmaya bağlı çubukları gibi); parmak kalkınca 0 ya da 1'e oturur.
+     * Çizim bu değeri yalnız yerleşim/çizim aşamasında okur: her karede yeniden oluşturma yok.
+     */
+    var cubukK by androidx.compose.runtime.mutableFloatStateOf(0f)
+        private set
+    private var yerlesme: kotlinx.coroutines.Job? = null
+
+    /** Uç nokta: küçük hapta mı (eski adıyla "gizli"). Yazınca yumuşakça oraya oturur. */
+    var cubukGizli: Boolean
+        get() = cubukK >= 0.5f
+        set(v) = yerles(if (v) 1f else 0f)
+
+    private fun yerles(hedef: Float) {
+        yerlesme?.cancel()
+        if (cubukK == hedef) return
+        // Compose animasyonu kare saati (MonotonicFrameClock) ister: AndroidUiDispatcher.Main onu sağlar.
+        yerlesme = lifecycleScope.launch(androidx.compose.ui.platform.AndroidUiDispatcher.Main) {
+            androidx.compose.animation.core.animate(cubukK, hedef,
+                animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { v, _ -> cubukK = v }
+        }
+    }
 
     /** Tam ekran: durum/gezinme çubukları ve tarayıcı çubukları gizli. */
     private var _tamEkran by mutableStateOf(false)
@@ -100,31 +121,93 @@ class MainActivity : FragmentActivity() {
     /** Sayfada bir yazı alanı odakta (klavye sayfa için açık): şerit çekilir. */
     var sayfadaYaziliyor by mutableStateOf(false)
 
-    /** Parmak ekranda mı, en son ne zaman kalktı: yalnız kullanıcının kaydırması çubuğu oynatır. */
+    /** Parmak ekranda mı (aşağı çekip yenileme için). */
     var parmakBasili = false
-    var parmakKalkti = 0L
-    private var birikim = 0
+
+    // ── Parmakla bağlı çubuk (Codex/Chromium "browser controls" modeli) ──
+    private var hareketVar = false
+    private var dikey: Boolean? = null
+    private var basX = 0f
+    private var basYk = 0f
+    private var sonParmakY = 0f
+    private var sonParmakFark = 0f
+    private var tabanUc = 0f
+    private var gozlenen = 0f
+    private var tersBirikim = 0f
+    private var iceridenKaydi = false
+    private val hizIzi = android.view.VelocityTracker.obtain()
+
+    private fun dp(d: Float) = d * resources.displayMetrics.density
 
     /**
-     * WebView kaydırma olayı. `y`: sayfanın üstünden uzaklık.
-     * Sayfanın kendi kaydırmaları (çapa, betik, yeniden düzen) yok sayılır;
-     * aynı yönde belli bir mesafe birikmeden çubuk açılıp kapanmaz.
+     * WebView'e dokunuş. Çubuğu yalnız parmak ekrandayken ve sayfa gerçekten kayarken
+     * oynatırız; parmak kalkınca TEK karar verilir. Parmaktan sonra süren kayma (fırlatma
+     * ataleti) çubuğa dokunmaz.
      */
-    fun kaydirildi(dy: Int, y: Int) {
-        val yogunluk = resources.displayMetrics.density
-        // Sayfanın en üstü: tam çubuk.
-        if (y <= (4 * yogunluk).toInt()) { cubukGizli = false; birikim = 0; return }
-        val kullanici = parmakBasili || android.os.SystemClock.uptimeMillis() - parmakKalkti < 1500
-        if (!kullanici || dy == 0) return
-        if ((dy > 0) != (birikim > 0)) birikim = 0
-        birikim += dy
-        when {
-            // Okumaya başlayınca (aşağı ~48 dp) çubuk küçük hapa iner.
-            birikim > 48 * yogunluk && y > 80 * yogunluk -> { cubukGizli = true; birikim = 0 }
-            // Tam çubuk yalnız BİLİNÇLİ yukarı kaydırmada (tek hamlede ~180 dp): okurken ufak geri
-            // kaydırmalar çubuğu açmaz (eski 28 dp eşiği her harekette açıyordu).
-            birikim < -180 * yogunluk -> { cubukGizli = false; birikim = 0 }
+    fun cubukDokunus(olay: android.view.MotionEvent, wv: android.webkit.WebView) {
+        when (olay.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                yerlesme?.cancel()
+                hareketVar = true; dikey = null
+                basX = olay.x; basYk = olay.y; sonParmakY = olay.y; sonParmakFark = 0f
+                tabanUc = if (cubukK >= 0.5f) 1f else 0f
+                gozlenen = 0f; tersBirikim = 0f; iceridenKaydi = false
+                hizIzi.clear(); hizIzi.addMovement(olay)
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> { if (hareketVar) { hareketVar = false; yerles(tabanUc) } }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (!hareketVar) return
+                hizIzi.addMovement(olay)
+                sonParmakFark = olay.y - sonParmakY
+                sonParmakY = olay.y
+                if (dikey == null) {
+                    val dx = kotlin.math.abs(olay.x - basX); val dy = kotlin.math.abs(olay.y - basYk)
+                    val esik = maxOf(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat(), dp(12f))
+                    if (dx > esik || dy > esik) dikey = dy >= 1.5f * dx
+                }
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                if (!hareketVar) return
+                hareketVar = false
+                hizIzi.addMovement(olay); hizIzi.computeCurrentVelocity(1000)
+                val hiz = hizIzi.yVelocity // parmak yukarı: negatif (içerik aşağı kayar → çubuk küçülür)
+                val kokKaydirilabilir = wv.canScrollVertically(1) || wv.canScrollVertically(-1)
+                val hedef = when {
+                    // Sayfanın en üstüne dönüldü (kök kaydırılabilir bir sayfada): tam çubuk.
+                    dikey == true && kokKaydirilabilir && !wv.canScrollVertically(-1) && !iceridenKaydi -> 0f
+                    dikey != true -> tabanUc
+                    tabanUc == 0f -> if (cubukK >= 0.6f || (hiz < -dp(900f) && gozlenen >= dp(20f))) 1f else 0f
+                    else -> if (cubukK <= 0.3f || (hiz > dp(1500f) && -gozlenen >= dp(40f))) 0f else 1f
+                }
+                yerles(hedef)
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { if (hareketVar) { hareketVar = false; yerles(tabanUc) } }
         }
+    }
+
+    /**
+     * Sayfa (kök ya da içteki liste) `dy` piksel kaydı (+: aşağı). Yalnız parmak ekrandayken,
+     * dikey hareket kilitliyken ve parmağın o karedeki yolu kadar sayılır (sayfanın kendi
+     * kaydırmaları, ataleti, betik kaymaları sayılmaz). 12 dp ters yol olmadan yön değişmez.
+     */
+    fun cubukKaydirma(dy: Float, iceriden: Boolean = false) {
+        if (!hareketVar || dikey != true || dy == 0f) return
+        // İçerik parmakla ters yönde kayar: parmak yukarı (fark < 0) → içerik aşağı (dy > 0).
+        if ((dy > 0) == (sonParmakFark > 0) && sonParmakFark != 0f) return
+        val butce = kotlin.math.abs(sonParmakFark) * 1.25f + dp(2f)
+        var d = dy.coerceIn(-butce, butce)
+        if (iceriden) iceridenKaydi = true
+        val yon = if (cubukK > 0f && cubukK < 1f) 0f else if (cubukK >= 1f) -1f else 1f
+        // Uçtayken ters yönde 12 dp birikmeden kıpırdama (titremeyi keser).
+        if ((yon == 1f && d < 0) || (yon == -1f && d > 0)) return
+        if (cubukK <= 0f && d > 0 || cubukK >= 1f && d < 0) {
+            tersBirikim += kotlin.math.abs(d)
+            if (tersBirikim < dp(12f)) return
+        }
+        gozlenen += d
+        // Asimetrik: küçülmek kolay (48 dp), açılmak bilinçli (160 dp). Okurken ufak geri
+        // kaydırmalar çubuğu açmaz; yalnız hap biraz büyüyüp geri oturur.
+        cubukK = (cubukK + d / (if (d > 0) dp(48f) else dp(160f))).coerceIn(0f, 1f)
     }
 
     /** Gizli sekmeler kilitli: uygulamaya dönünce parmak izi / ekran kilidi ister. */
