@@ -30,6 +30,10 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var geriGidebilir by mutableStateOf(false)
     var ileriGidebilir by mutableStateOf(false)
     var onizleme by mutableStateOf<ImageBitmap?>(null)
+    /** Sayfanın üst ve alt kenarındaki renk (ARGB; 0: bilinmiyor): yüzen cam bu renge boyanır. */
+    var renkUst by mutableIntStateOf(0)
+    var renkAlt by mutableIntStateOf(0)
+
     /** Uygulama kipi (ana ekran kısayolundan açıldı): adres çubuğu ve sekmeler gizli, site uygulama gibi. */
     var uygulama by mutableStateOf(false)
 

@@ -112,14 +112,18 @@ class MainActivity : FragmentActivity() {
      */
     fun kaydirildi(dy: Int, y: Int) {
         val yogunluk = resources.displayMetrics.density
+        // Sayfanın en üstü: tam çubuk.
         if (y <= (4 * yogunluk).toInt()) { cubukGizli = false; birikim = 0; return }
         val kullanici = parmakBasili || android.os.SystemClock.uptimeMillis() - parmakKalkti < 1500
         if (!kullanici || dy == 0) return
         if ((dy > 0) != (birikim > 0)) birikim = 0
         birikim += dy
         when {
-            birikim > 56 * yogunluk && y > 96 * yogunluk -> { cubukGizli = true; birikim = 0 }
-            birikim < -28 * yogunluk -> { cubukGizli = false; birikim = 0 }
+            // Okumaya başlayınca (aşağı ~48 dp) çubuk küçük hapa iner.
+            birikim > 48 * yogunluk && y > 80 * yogunluk -> { cubukGizli = true; birikim = 0 }
+            // Tam çubuk yalnız BİLİNÇLİ yukarı kaydırmada (tek hamlede ~180 dp): okurken ufak geri
+            // kaydırmalar çubuğu açmaz (eski 28 dp eşiği her harekette açıyordu).
+            birikim < -180 * yogunluk -> { cubukGizli = false; birikim = 0 }
         }
     }
 

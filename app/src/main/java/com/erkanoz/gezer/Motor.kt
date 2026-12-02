@@ -151,11 +151,17 @@ class Motor(
                     val fark = olay.y - basY
                     sonY = olay.y
                     val yog = wv.resources.displayMetrics.density
-                    // Parmakla belirgin aşağı çekiş (sayfa kaymasa bile: en üstte, tam ekranda) çubuğu geri getirir.
-                    if ((e.cubukGizli || e.sayfadaYaziliyor) && fark > 56 * yog) { e.cubukGizli = false; e.sayfadaYaziliyor = false }
+                    // Yazı alanı odaktayken belirgin aşağı çekiş: yazma bitti sayılır (klavye zaten inmiştir).
+                    if (e.sayfadaYaziliyor && fark > 96 * yog) e.sayfadaYaziliyor = false
                     // Aşağı çekip yenileme: yalnız sayfa en üstten taştıysa (harita gibi sürüklenen sayfalar taşmaz).
                     // Yalnız sayfa en üste dayandıktan SONRA çekilen yol sayılır; 200 dp'de dolar.
-                    sekmeler.bul(wv)?.let { s -> if (s.usttenTasti) s.cekis = ((olay.y - tasmaY) / (200 * yog)).coerceIn(0f, 1.2f) }
+                    sekmeler.bul(wv)?.let { s ->
+                        if (s.usttenTasti) {
+                            s.cekis = ((olay.y - tasmaY) / (200 * yog)).coerceIn(0f, 1.2f)
+                            // En üstte aşağı çekmek tam çubuğu getirir (tam ekranda da).
+                            if (s.cekis > 0.15f) e.cubukGizli = false
+                        }
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     e.parmakBasili = false; e.parmakKalkti = android.os.SystemClock.uptimeMillis()
@@ -845,6 +851,37 @@ class Motor(
         "if(n!=='INPUT')return false;var y=(t.type||'text').toLowerCase();return ['button','checkbox','radio','submit','reset','file','image','range','color','hidden'].indexOf(y)<0;}" +
         "document.addEventListener('focusin',function(o){if(yazi(o.target))gezerKaydir.postMessage('odak,1');},true);" +
         "document.addEventListener('focusout',function(o){if(yazi(o.target))setTimeout(function(){if(!yazi(document.activeElement))gezerKaydir.postMessage('odak,0');},50);},true);})()"
+
+    /**
+     * Yüzen cam için sayfanın rengi (Mica gibi): üstte sitenin tema rengi (meta theme-color), yoksa
+     * çubuğun altına düşen öğenin arka planı; altta da alt kenardaki öğenin. Şeffaf öğelerde üst
+     * öğeye çıkılır.
+     */
+    private val RENK_BETIGI = "(function(){function bg(e){while(e){var b=getComputedStyle(e).backgroundColor;" +
+        "if(b&&b!=='transparent'&&b.indexOf('rgba(0, 0, 0, 0)')<0)return b;e=e.parentElement;}" +
+        "return getComputedStyle(document.documentElement).backgroundColor||'rgb(255,255,255)';}" +
+        "var m=document.querySelector('meta[name=theme-color]');var x=innerWidth/2;" +
+        "return JSON.stringify({tema:m?m.getAttribute('content'):'',ust:bg(document.elementFromPoint(x,6)),alt:bg(document.elementFromPoint(x,innerHeight-6))});})()"
+
+    fun renkOku(view: WebView, s: Sekme) {
+        view.evaluateJavascript(RENK_BETIGI) { j ->
+            val o = runCatching { JSONObject(org.json.JSONTokener(j).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
+            s.renkUst = renkCoz(o.optString("tema")) ?: renkCoz(o.optString("ust")) ?: 0
+            s.renkAlt = renkCoz(o.optString("alt")) ?: 0
+        }
+    }
+
+    private fun renkCoz(c: String): Int? {
+        val t = c.trim()
+        if (t.isEmpty()) return null
+        Regex("rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?").find(t)?.let { m ->
+            val (r, g, b) = m.destructured
+            val a = m.groupValues[4].toFloatOrNull() ?: 1f
+            if (a < 0.5f) return null
+            return android.graphics.Color.rgb(r.toFloat().toInt(), g.toFloat().toInt(), b.toFloat().toInt())
+        }
+        return runCatching { android.graphics.Color.parseColor(t) }.getOrNull()
+    }
 
     /** Sayfanın kendi oluşturduğu dosya (blob:/data:) parça parça geliyor. */
     private class GelenDosya(val ad: String, val tur: String, val kaynak: String, val gecici: java.io.File,

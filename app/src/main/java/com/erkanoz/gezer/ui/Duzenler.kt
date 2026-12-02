@@ -1,5 +1,9 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.combinedClickable
@@ -162,7 +166,8 @@ fun TarayiciEkrani(e: MainActivity) {
         oncekiIme = imeAcik
     }
     val klavyeSayfada = (e.sayfadaYaziliyor || imeAcik) && !ui.adresOdakli && odakta?.baslangicSayfasi != true
-    val gizli = (e.cubukGizli && odakta?.baslangicSayfasi != true && !masa) || klavyeSayfada || odakta?.uygulama == true
+    // Şerit tamamen gizlenir yalnız: sayfada yazı yazılırken ve uygulama kipinde. Kaydırınca KÜÇÜLÜR (Serit içinde).
+    val gizli = klavyeSayfada || odakta?.uygulama == true
     // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
     // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
     // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
@@ -354,17 +359,24 @@ private fun Bolme(e: MainActivity, s: Sekme, modifier: Modifier, seritBurada: Bo
 
 
 
-/** Yüzen şerit: geri · adres · sekmeler · menü. Kaydırınca aşağı kayıp kaybolur. */
+/**
+ * Yüzen şerit (Safari gibi iki hâl):
+ *  - TAM: geri · adres · sekmeler · menü; cam görünümü, ince parlak kenar, alt kenarda yükleme çizgisi.
+ *  - KÜÇÜK: okurken; yalnız sitenin simgesi ve alan adı olan ince hap. Dokununca tam hâle döner.
+ * Küçülme aşağı kaydırınca, büyüme bilinçli bir yukarı kaydırmada / sayfanın en üstünde olur.
+ */
 @Composable
 private fun Serit(e: MainActivity, goster: Boolean, modifier: Modifier) {
     val s = e.sekmeler.odakta
     val a = e.app.ayarlar
-    // Yeni sekmede şerit duvar kâğıdına uyar (koyu zeminde koyu cam); sayfalarda temaya.
+    // Cam nötr: yeni sekmede duvar kâğıdına (koyu/açık), sayfalarda temaya uyar. Sayfanın rengini ALMAZ.
+    val ton: Color? = null
     val koyu = when {
         s?.gizli == true -> true // gizli sekme her zaman koyu
         s?.baslangicSayfasi == true && a.duvarVar -> a.duvarKoyu
         else -> LocalPalet.current.koyu
     }
+    val kucuk = e.cubukGizli && s?.baslangicSayfasi != true && !e.ui.adresOdakli
     AnimatedVisibility(
         visible = goster,
         modifier = modifier,
@@ -372,21 +384,81 @@ private fun Serit(e: MainActivity, goster: Boolean, modifier: Modifier) {
         exit = slideOutVertically { if (a.cubukUstte) -it else it } + fadeOut(),
     ) {
         CompositionLocalProvider(LocalPalet provides if (koyu) CamKoyuPalet else CamAcikPalet) {
-            val sekil = RoundedCornerShape(26.dp)
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 560.dp).fillMaxWidth().height(52.dp)
-                    .clip(sekil).background(if (koyu) SeritKoyu else SeritAcik)
-                    .border(1.dp, if (koyu) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f), sekil)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GeriDugmesi(e, boyut = 44.dp)
-                AdresCubugu(e, s, Modifier.weight(1f), yukseklik = 40.dp, etiket = if (s?.gizli == true) "Gizli" else null,
-                    zemin = if (koyu) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f))
-                SekmeSayaciKucuk(e, boyut = 44.dp)
-                MenuDugmesi(e, e.ui, boyut = 44.dp)
-            }
+            androidx.compose.animation.AnimatedContent(
+                targetState = kucuk,
+                transitionSpec = {
+                    (fadeIn(androidx.compose.animation.core.tween(180)) + androidx.compose.animation.scaleIn(initialScale = 0.92f))
+                        .togetherWith(fadeOut(androidx.compose.animation.core.tween(120)) + androidx.compose.animation.scaleOut(targetScale = 0.92f))
+                },
+                contentAlignment = Alignment.Center,
+                label = "serit",
+            ) { k -> if (k && s != null) KucukSerit(e, s, koyu, ton) else TamSerit(e, s, koyu, ton) }
         }
+    }
+}
+
+/** Camın zemini: sayfanın renginden (ton) hafif açık/koyu iki kat; ton yoksa nötr cam. Parlak kenar ayrı. */
+private fun camZemin(koyu: Boolean, ton: Color? = null): androidx.compose.ui.graphics.Brush {
+    if (ton != null) {
+        val ust = androidx.compose.ui.graphics.lerp(ton, if (koyu) Color.White else Color.White, if (koyu) 0.10f else 0.35f)
+        val alt = androidx.compose.ui.graphics.lerp(ton, if (koyu) Color.Black else Color(0xFFDDE1E7), if (koyu) 0.18f else 0.12f)
+        return androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ust.copy(alpha = 0.84f), alt.copy(alpha = 0.88f)))
+    }
+    return androidx.compose.ui.graphics.Brush.verticalGradient(
+        if (koyu) listOf(Color(0xFF2B2B31).copy(alpha = 0.80f), Color(0xFF151518).copy(alpha = 0.86f))
+        else listOf(Color.White.copy(alpha = 0.88f), Color(0xFFEEF0F4).copy(alpha = 0.82f)))
+}
+
+private fun camKenar(koyu: Boolean) = androidx.compose.ui.graphics.Brush.verticalGradient(
+    if (koyu) listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f))
+    else listOf(Color.White, Color.Black.copy(alpha = 0.06f)))
+
+@Composable
+private fun TamSerit(e: MainActivity, s: Sekme?, koyu: Boolean, ton: Color? = null) {
+    val sekil = RoundedCornerShape(28.dp)
+    Box(
+        Modifier.padding(horizontal = 12.dp, vertical = 10.dp).widthIn(max = 600.dp).fillMaxWidth().height(56.dp)
+            .shadow(18.dp, sekil, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
+            .clip(sekil).background(camZemin(koyu, ton)).border(0.8.dp, camKenar(koyu), sekil),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            GeriDugmesi(e, boyut = 44.dp)
+            AdresCubugu(e, s, Modifier.weight(1f), yukseklik = 40.dp, etiket = if (s?.gizli == true) "Gizli" else null,
+                zemin = if (koyu) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.045f))
+            SekmeSayaciKucuk(e, boyut = 44.dp)
+            MenuDugmesi(e, e.ui, boyut = 44.dp)
+        }
+        // Yükleme çizgisi camın alt kenarına gömülü.
+        val ilerleme = s?.ilerleme ?: 100
+        if (s != null && !s.baslangicSayfasi && ilerleme < 100) Box(
+            Modifier.align(Alignment.BottomStart).padding(horizontal = 18.dp).fillMaxWidth(ilerleme / 100f).height(2.dp)
+                .clip(RoundedCornerShape(1.dp)).background(Renk.Ilerleme))
+    }
+}
+
+/** Okurken: ince hap, sitenin simgesi ve alan adı. Dokununca tam çubuk. */
+@Composable
+private fun KucukSerit(e: MainActivity, s: Sekme, koyu: Boolean, ton: Color? = null) {
+    val sekil = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.padding(vertical = 8.dp).height(34.dp).widthIn(min = 120.dp, max = 320.dp)
+            .shadow(10.dp, sekil, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.3f))
+            .clip(sekil).background(camZemin(koyu, ton)).border(0.8.dp, camKenar(koyu), sekil)
+            .clickable { e.cubukGizli = false }
+            .semantics { contentDescription = "${s.alan}: dokun, adres çubuğunu aç" }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val ikon = if (s.gizli) null else e.app.ikonlar.ikon(s.adres)
+        when {
+            s.gizli -> Icon(Icons.Filled.VisibilityOff, null, tint = Renk.Yazi, modifier = Modifier.size(14.dp))
+            ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)))
+            s.adres.startsWith("https://") -> Icon(Icons.Filled.Lock, null, tint = Renk.Soluk, modifier = Modifier.size(13.dp))
+        }
+        Text(s.alan.ifBlank { gorunenAdres(s.adres) }, color = Renk.Yazi, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (s.ilerleme < 100) androidx.compose.material3.CircularProgressIndicator(progress = { s.ilerleme / 100f },
+            modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = Renk.Ilerleme, trackColor = Color.Transparent)
     }
 }
 
