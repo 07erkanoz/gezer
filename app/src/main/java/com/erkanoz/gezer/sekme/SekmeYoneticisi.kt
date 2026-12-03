@@ -54,7 +54,20 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     fun bul(webView: WebView): Sekme? = sekmeler.firstOrNull { it.webView === webView }
 
     /** Yeni sekme. `yanBolmede`: sağ bölmede açılır ve odak oraya geçer. */
+    /** Kayıtlı `file://` adresi geri açılabilecek bir çevrimdışı sayfa mı (Motor denetler). */
+    var yerelArsiv: (String) -> Boolean = { false }
+
+    /** Gizli sekme açılamadı (WebView ayrı profili desteklemiyor): kullanıcıya söylenir. */
+    var gizliDesteklenmiyor: (() -> Unit)? = null
+
+    /** Gizli sekme yalnız WebView ayrı profil (çerez/depolama) verebiliyorsa açılır. */
+    val gizliDestekli: Boolean by lazy {
+        runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
+    }
+
     fun yeni(adres: String = "", goster: Boolean = true, yanBolmede: Boolean = false, gizli: Boolean = false): Sekme {
+        // Ayrı profil yoksa gizli sekme normal oturumun çerezlerini paylaşırdı: açılmaz, normal sekme açılır ve söylenir.
+        val gizli = if (gizli && !gizliDestekli) { gizliDesteklenmiyor?.invoke(); false } else gizli
         val s = Sekme(++sonId, adres, gizli)
         // Bir gruptaki sayfadan açılan bağlantı aynı gruba girer (boş yeni sekme girmez).
         if (!gizli && adres.isNotBlank()) s.grup = odakta?.takeIf { !it.gizli }?.grup
@@ -329,7 +342,8 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
             val zamanlar = o.optJSONArray("zamanlar")
             val gruplar = o.optJSONArray("gruplar")
             for (i in 0 until dizi.length()) {
-                val adres = dizi.optString(i).takeIf { it.startsWith("http") }.orEmpty()
+                // Web sayfaları ve İndirmeler'deki çevrimdışı sayfalar (.mht) geri açılır.
+                val adres = dizi.optString(i).takeIf { it.startsWith("http") || yerelArsiv(it) }.orEmpty()
                 sekmeler.add(Sekme(++sonId, adres).apply {
                     zamanlar?.optLong(i)?.takeIf { it > 0 }?.let { sonKullanim = it }
                     grup = gruplar?.optString(i)?.takeIf { it.isNotBlank() }

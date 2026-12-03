@@ -78,7 +78,6 @@ class Motor(
     private val ana = Handler(Looper.getMainLooper())
 
     companion object { const val GIZLI_PROFIL = "gizli" }
-    private var profilUyarisi = false
 
     private var dosyaGeriDonus: ValueCallback<Array<Uri>>? = null
     /**
@@ -107,9 +106,9 @@ class Motor(
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(GIZLI_PROFIL)
                 WebViewCompat.setProfile(wv, GIZLI_PROFIL)
-            } else if (!profilUyarisi) {
-                profilUyarisi = true
-                e.bildir("Bu telefondaki WebView ayrı gizli oturumu desteklemiyor: çerezler normal sekmelerle ortak.")
+            } else {
+                // Buraya yalnız eski kayıttan geri yüklenen gizli sekme düşebilir: normal oturuma bağlanmasın.
+                error("Gizli sekme ayrı profil olmadan açılamaz")
             }
         }
         with(wv.settings) {
@@ -126,8 +125,7 @@ class Motor(
             // kullanıcı etkileşimine kadar OYNATMA_BETIGI durdurur. Betik kurulamazsa eski sıkı kural kalır.
             mediaPlaybackRequiresUserGesture = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
             // Dosya erişimi yalnız İndirmeler'deki çevrimdışı sayfa (.mht) açan sekmede.
-            allowFileAccess = s.adres.startsWith("file://") && s.adres.endsWith(".mht") &&
-                s.adres.removePrefix("file://").startsWith(java.io.File(e.getExternalFilesDir(null), "Indirmeler").path)
+            allowFileAccess = arsivAdresiMi(s.adres)
             allowContentAccess = false
             userAgentString = if (s.masaustu) masaustuKimlik else kimlik
             if (s.gizli && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) cacheMode = WebSettings.LOAD_NO_CACHE
@@ -137,11 +135,11 @@ class Motor(
         hizAyarlari(wv)
         temaUygula(wv)
         wv.webViewClient = Istemci()
-        wv.webChromeClient = KromIstemci()
+        wv.webChromeClient = KromIstemci(s)
         wv.setFindListener { etkin, toplam, _ -> s.bulSonuc = (if (toplam == 0) 0 else etkin + 1) to toplam }
         wv.setDownloadListener { adres, ua, tanim, tur, _ ->
             bildirimIzni()
-            val i = app.indirmeler.baslat(adres, ua ?: kimlik, tanim, tur, s.adres, cerez = cerez(s, adres))
+            val i = app.indirmeler.baslat(adres, ua ?: kimlik, tanim, tur, s.adres, cerez = cerez(s, adres), gizli = s.gizli)
             e.bildir(if (i == null) "Bu indirme türü henüz desteklenmiyor." else "İndiriliyor: ${i.dosyaAdi}")
         }
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
@@ -279,8 +277,8 @@ class Motor(
      * sekmenin süreci bellek darlığında kapatılabilir; dönülünce yeniden yüklenir.
      */
     @SuppressLint("RequiresFeature")
-    @OptIn(androidx.webkit.WebSettingsCompat.ExperimentalBackForwardCacheSettings::class,
-        androidx.webkit.WebSettingsCompat.ExperimentalSpeculativeLoading::class)
+    @androidx.annotation.OptIn(markerClass = [androidx.webkit.WebSettingsCompat.ExperimentalBackForwardCacheSettings::class,
+        androidx.webkit.WebSettingsCompat.ExperimentalSpeculativeLoading::class, androidx.webkit.Profile.ExperimentalUrlPrefetch::class])
     private fun hizAyarlari(wv: WebView) {
         runCatching {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE))
@@ -315,6 +313,20 @@ class Motor(
         }
     }
 
+    /**
+     * Adres İndirmeler'deki gerçek bir çevrimdışı sayfa (.mht) mı? Yol çözülerek denetlenir
+     * (`..` ile klasör dışına çıkılamaz). Dosya erişimi ve sekme geri yükleme bunu kullanır.
+     */
+    fun arsivAdresiMi(adres: String): Boolean {
+        if (!adres.startsWith("file://") || !adres.endsWith(".mht")) return false
+        val yol = android.net.Uri.parse(adres).path ?: return false
+        return runCatching {
+            val klasor = java.io.File(e.getExternalFilesDir(null), "Indirmeler").canonicalFile
+            val f = java.io.File(yol).canonicalFile
+            f.parentFile == klasor && f.isFile
+        }.getOrDefault(false)
+    }
+
     /** İndirmeler'deki çevrimdışı sayfa (.mht): yalnız bu dosya için dosya erişimi açık yeni sekmede. */
     fun arsivAc(dosya: java.io.File) {
         sekmeler.yeni(android.net.Uri.fromFile(dosya).toString())
@@ -328,7 +340,7 @@ class Motor(
      * sayfa önden getirilir, Enter'a basınca önbellekten gelir. Gizli sekmede yapılmaz.
      */
     @SuppressLint("RequiresFeature")
-    @OptIn(androidx.webkit.Profile.ExperimentalUrlPrefetch::class)
+    @androidx.annotation.OptIn(markerClass = [androidx.webkit.Profile.ExperimentalUrlPrefetch::class])
     fun onYukle(adres: String) {
         if (adres == onYuklenen || !adres.startsWith("https://")) return
         if (sekmeler.odakta?.gizli == true) return
@@ -352,6 +364,8 @@ class Motor(
      * (uygulama paket adı) da tanır. İstemci ipuçları Chrome gibi görünür. Başlık listesi
      * her WebView sürümünde uygulanmıyor (134'te başlık yine gidiyor); yenilerde kapanır.
      */
+    // Başlık listesi ayarı AndroidX'te "kısıtlı" işaretli; özellik denetimiyle güvenle kullanılıyor.
+    @SuppressLint("RestrictedApi")
     private fun kimlikBilgisi(wv: WebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
             androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
@@ -512,7 +526,8 @@ class Motor(
 
     // ── SAYFA PENCERELERİ ────────────────────────────────────────────────────
 
-    private inner class KromIstemci : WebChromeClient() {
+    /** `sahip`: bu WebView'in sekmesi. İzinler isteği GÖNDEREN sekmenin kipine göre (gizli mi) değerlendirilir. */
+    private inner class KromIstemci(private val sahip: Sekme) : WebChromeClient() {
         /**
          * WebView, kapağı (poster) olmayan her <video> için gri bir "oynat" resmi çizer ve
          * altındaki küçük resmi örter (Pexels gibi sitelerde bütün kartlar oynat simgesi olur).
@@ -579,23 +594,22 @@ class Motor(
                 }
             }
             if (turler.isEmpty()) return request.deny()
-            val gizli = sekmeler.odakta?.gizli == true
-            izinSor(koken, turler.map { it.second }, gizli) { verilen ->
+            izinSor(koken, turler.map { it.second }, sahip.gizli) { verilen ->
                 val kaynaklar = turler.filter { it.second in verilen }.map { it.first }.toTypedArray()
                 if (kaynaklar.isEmpty()) request.deny() else request.grant(kaynaklar)
             }
         }
 
-        override fun onPermissionRequestCanceled(request: PermissionRequest) { izinPenceresi?.dismiss() }
+        override fun onPermissionRequestCanceled(request: PermissionRequest) { bekleyenIzin = null; izinPenceresi?.dismiss() }
 
         override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
             val koken = kokeni(origin) ?: return callback.invoke(origin, false, false)
-            izinSor(koken, listOf(com.erkanoz.gezer.izin.SiteIzni.KONUM), sekmeler.odakta?.gizli == true) { verilen ->
+            izinSor(koken, listOf(com.erkanoz.gezer.izin.SiteIzni.KONUM), sahip.gizli) { verilen ->
                 callback.invoke(origin, verilen.isNotEmpty(), false)
             }
         }
 
-        override fun onGeolocationPermissionsHidePrompt() { izinPenceresi?.dismiss() }
+        override fun onGeolocationPermissionsHidePrompt() { bekleyenIzin = null; izinPenceresi?.dismiss() }
     }
 
     // ── VURGU, ÇEVİRİ, EKRAN GÖRÜNTÜSÜ ───────────────────────────────────────
@@ -738,6 +752,9 @@ class Motor(
      * Kullanıcı izin verirse Android'in kendi izni de (yoksa) istenir.
      * Gizli sekmede karar hatırlanmaz.
      */
+    /** Ekrandaki izin sorusunun "reddet" yanıtı (yeni soru gelirse önce bu çağrılır). */
+    private var bekleyenIzin: (() -> Unit)? = null
+
     private fun izinSor(koken: String, turler: List<String>, gizli: Boolean, sonuc: (Set<String>) -> Unit) {
         val izinler = app.izinler
         val bilinen = turler.associateWith { if (gizli) null else izinler.karar(koken, it) }
@@ -753,20 +770,25 @@ class Motor(
         val onceden = bilinen.filterValues { it == true }.keys
         if (sorulacak.isEmpty()) { bitir(onceden); return }
         val adlar = sorulacak.joinToString(", ") { com.erkanoz.gezer.izin.SiteIzni(koken, it, false).turAdi.lowercase() }
+        // Önceki soru yanıtsız kaldıysa (başka bölmeden yeni istek geldi) reddedilir: asılı kalmasın.
+        bekleyenIzin?.let { r -> bekleyenIzin = null; runCatching { r() } }
         izinPenceresi?.dismiss()
+        var yanitlandi = false
+        fun yanit(v: Set<String>) { if (yanitlandi) return; yanitlandi = true; bekleyenIzin = null; bitir(v) }
+        bekleyenIzin = { yanit(onceden) }
         izinPenceresi = AlertDialog.Builder(e)
-            .setTitle(alanAdi(koken).ifBlank { koken })
+            .setTitle(alanAdi(koken).ifBlank { koken } + if (gizli) " · gizli sekme" else "")
             .setMessage("Bu site $adlar kullanmak istiyor.")
             .setPositiveButton(if (gizli) "İzin ver" else "Her zaman") { _, _ ->
                 if (!gizli) sorulacak.forEach { izinler.hatirla(koken, it, true) }
-                bitir(onceden + sorulacak)
+                yanit(onceden + sorulacak)
             }
-            .setNeutralButton(if (gizli) "Vazgeç" else "Bu sefer") { _, _ -> if (gizli) bitir(onceden) else bitir(onceden + sorulacak) }
+            .setNeutralButton(if (gizli) "Vazgeç" else "Bu sefer") { _, _ -> if (gizli) yanit(onceden) else yanit(onceden + sorulacak) }
             .setNegativeButton("Engelle") { _, _ ->
                 if (!gizli) sorulacak.forEach { izinler.hatirla(koken, it, false) }
-                bitir(onceden)
+                yanit(onceden)
             }
-            .setOnCancelListener { bitir(onceden) }
+            .setOnCancelListener { yanit(onceden) }
             .show()
     }
 
@@ -915,7 +937,9 @@ class Motor(
             val yalniz = l.isEmpty()
             if (yalniz) { baslik = "Görsel"; alt = if (gorsel.startsWith("http")) gorunenAdresKisa(gorsel) else "Sayfadaki görsel" }
             ekle("Görseli indir", I.Download, hizli = yalniz) {
-                val i = app.indirmeler.baslat(gorsel, kimlik, null, null, sekmeler.odakta?.adres.orEmpty())
+                val s = sekmeler.odakta
+                val i = app.indirmeler.baslat(gorsel, kimlik, null, null, s?.adres.orEmpty(),
+                    cerez = s?.let { cerez(it, gorsel) }, gizli = s?.gizli == true)
                 e.bildir(if (i == null) "Bu görsel indirilemiyor." else "İndiriliyor: ${i.dosyaAdi}")
             }
             if (gorsel.startsWith("http")) {

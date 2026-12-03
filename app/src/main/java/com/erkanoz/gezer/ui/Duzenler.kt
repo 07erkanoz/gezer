@@ -156,7 +156,15 @@ fun TarayiciEkrani(e: MainActivity) {
     val duvarTam = !masa && a.duvarVar && odakta != null && odakta.baslangicSayfasi && !odakta.gizli && !y.bolunmus
     // Tek bölmede gizli sekme: kök (durum çubuğunun arkası) koyu, simgeler beyaz.
     val gizliKok = !masa && odakta?.gizli == true && !y.bolunmus
-    val gizliEkranda = listOfNotNull(y.etkin, if (genis && !masa) y.yan else null).any { it.gizli }
+    // Ekranda gerçekten çizilen sekmeler (çizim, ekran koruması ve sistem çubukları AYNI listeye bakar):
+    // masa duruşunda ve dar ekranda odaktaki (sağ bölmedeki de olabilir), açık ekranda iki bölme.
+    val gorunenler = when {
+        masa -> listOfNotNull(y.odakta)
+        genis -> listOfNotNull(y.etkin, y.yan)
+        else -> listOfNotNull(y.odakta ?: y.etkin)
+    }
+    // Gizli sayfa ekrandaysa ya da sekme seçicide gizli sekme önizlemesi varsa ekran görüntüsü alınmaz.
+    val gizliEkranda = gorunenler.any { it.gizli } || (ui.panel == Panel.SEKMELER && y.sekmeler.any { it.gizli })
     val anaPalet = LocalPalet.current
     // Yeni sekmede şerit hiç gizlenmez (kaydırılacak sayfa yok).
     // Tam ekranda da şerit kaydırmaya uyar: girişte gizlenir, yukarı çekince ya da geri tuşuyla döner
@@ -176,7 +184,6 @@ fun TarayiciEkrani(e: MainActivity) {
     // Sistem çubukları kaydırmayla DEĞİŞMEZ (değişirse sayfa boyu oynar, bölmeler birlikte zıplar):
     // sayfa açıkken (ayar açıksa) hep gizli, yeni sekmede ve panellerde görünür.
     // Yan yanada iki bölmeye birlikte bakılır: odak bölme değişince çubuklar oynamasın.
-    val gorunenler = listOfNotNull(y.etkin, if (genis && !masa) y.yan else null)
     val sistemGizli = e.tamEkranKipi || (a.durumGizle && !masa && gorunenler.any { !it.baslangicSayfasi })
     val tamEkranVideo = e.tamEkranVar
     SideEffect {
@@ -251,8 +258,12 @@ fun UstKatman(kapat: () -> Unit, bulanik: Boolean = false, icerik: @Composable (
     ) {
         val pencere = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
         val koyu = LocalPalet.current.koyu
+        val anaPencere = androidx.activity.compose.LocalActivity.current?.window
         SideEffect {
             pencere?.let { w ->
+                // Ana pencere korumalıysa (gizli sayfa ekranda) bu katman da ekran görüntüsüne kapalı.
+                val guvenli = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                if (anaPencere != null && anaPencere.attributes.flags and guvenli != 0) w.addFlags(guvenli) else w.clearFlags(guvenli)
                 w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
                 w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
@@ -316,8 +327,23 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
         }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Ekranı fiziksel olarak AYIRAN dikey menteşe (Surface Duo gibi): bölmeler menteşenin iki yanına
+    // oturur, ayırıcı menteşenin kendisidir (sürüklenmez). Kesintisiz katlanır ekranlarda bu yok.
+    val mentese = e.katlama?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL && it.isSeparating }
+    var kokX by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { kokX = it.positionInWindow().x.toInt() }) {
         val genislik = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        if (mentese != null) {
+            val yog = LocalDensity.current
+            val solPx = (mentese.bounds.left - kokX).coerceIn(1, constraints.maxWidth - 1)
+            val boslukPx = mentese.bounds.width().coerceAtLeast(with(yog) { 6.dp.roundToPx() })
+            Row(Modifier.fillMaxSize()) {
+                Bolme(e, sol, Modifier.width(with(yog) { solPx.toDp() }).fillMaxHeight(), seritBurada = !y.odakYan, gosterSerit)
+                Box(Modifier.width(with(yog) { boslukPx.toDp() }).fillMaxHeight().background(Color.Black))
+                Bolme(e, sag, Modifier.weight(1f).fillMaxHeight(), seritBurada = y.odakYan, gosterSerit)
+            }
+            return@BoxWithConstraints
+        }
         // Sürüklerken sayfalar yeniden boyutlanmaz (takılmanın sebebi buydu): yalnız önizleme
         // çizilir, bırakınca bir kez uygulanır. ⅓ · ½ · ⅔ noktalarına oturur; kenara itilen bölme kapanır.
         var surukOran by remember { mutableStateOf<Float?>(null) }

@@ -348,8 +348,12 @@ class MainActivity : FragmentActivity() {
         )
         motor = Motor(this, sekmeler, uyap, app)
         sekmeler.webViewKur = motor::kur
+        sekmeler.yerelArsiv = motor::arsivAdresiMi
         sekmeler.kapaninca = { s -> uyap.sekmeKapandi(s.id); s.webView?.let(motor::unuttur) }
         sekmeler.gizlilerBitti = { motor.gizliVeriyiSil(); gizliKilitli = false }
+        sekmeler.gizliDesteklenmiyor = {
+            bildir("Bu telefondaki Android System WebView gizli oturumu ayıramıyor; sayfa NORMAL sekmede açıldı. WebView'i güncelleyin.")
+        }
         // Gizli sekmeler diske yazılmaz; uygulama onlar açıkken kapandıysa kalan gizli oturum verisi şimdi silinir.
         motor.gizliVeriyiSil(acilis = true)
         guncelleyici.gerekirseDenetle(app.ayarlar.guncellemeDenetle)
@@ -711,6 +715,8 @@ class MainActivity : FragmentActivity() {
      * Ctrl+R/F5 yenile, Ctrl+F bul, Ctrl+D yer imi, Ctrl+P yazdır, Ctrl+(Shift+)Tab ve Ctrl+1..9 sekme,
      * Alt+←/→ geri/ileri.
      */
+    // ComponentActivity.dispatchKeyEvent lint'te yanlışlıkla "kısıtlı" görünür (bilinen AndroidX hatası).
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(olay: android.view.KeyEvent): Boolean {
         if (olay.action == android.view.KeyEvent.ACTION_DOWN && kisayol(olay)) return true
         return super.dispatchKeyEvent(olay)
