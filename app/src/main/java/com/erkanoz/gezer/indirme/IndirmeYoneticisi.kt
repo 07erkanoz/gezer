@@ -78,6 +78,15 @@ class IndirmeYoneticisi(private val ctx: Context) {
     /** Bir indirme bitti (ağdan ya da sayfanın kendi oluşturduğu dosya): Gezer PDF'i kendisi açar. */
     var bitince: ((Indirme) -> Unit)? = null
 
+    /** Son biten indirme ve zamanı (yüzen simge kısa süre "bitti" gösterir). */
+    var sonBiten by mutableStateOf<Indirme?>(null)
+        private set
+    var sonBitis by mutableLongStateOf(0L)
+        private set
+    /** Kullanıcının henüz görmediği bir indirme hatası var (İndirmeler açılınca sıfırlanır). */
+    var gorulmemisHata by mutableStateOf(false)
+    private fun bitti(i: Indirme) { sonBiten = i; sonBitis = System.currentTimeMillis() }
+
     val surenSayisi: Int get() = liste.count { it.durum == Durum.SURUYOR }
 
     fun dosya(i: Indirme) = File(klasor, i.dosyaAdi)
@@ -134,6 +143,7 @@ class IndirmeYoneticisi(private val ctx: Context) {
                 if (e is kotlinx.coroutines.CancellationException) return@onFailure
                 i.durum = Durum.HATA
                 i.hata = e.message ?: e.javaClass.simpleName
+                gorulmemisHata = true
             }
             kaydet()
         }
@@ -240,7 +250,7 @@ class IndirmeYoneticisi(private val ctx: Context) {
     private suspend fun tamamla(i: Indirme, gecici: File, hedef: File, boyut: Long) {
         if (hedef.exists()) hedef.delete()
         check(gecici.renameTo(hedef)) { "Dosya kaydedilemedi." }
-        withContext(Dispatchers.Main) { i.inen = boyut; i.toplam = boyut; i.durum = Durum.BITTI; bitince?.invoke(i) }
+        withContext(Dispatchers.Main) { i.inen = boyut; i.toplam = boyut; i.durum = Durum.BITTI; bitti(i); bitince?.invoke(i) }
     }
 
     private fun baglan(i: Indirme, baslangic: Long): HttpURLConnection {

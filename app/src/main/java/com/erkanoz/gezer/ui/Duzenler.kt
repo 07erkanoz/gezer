@@ -235,6 +235,8 @@ fun TarayiciEkrani(e: MainActivity) {
                 if (masa) MasaDuzeni(e, k!!) else Sayfalar(e, genis, gosterSerit = !gizli)
             }
         }
+        // Yüzen indirme simgesi: sayfanın üstünde, adres çubuğunun dışında kalır.
+        YuzenIndirme(e, ust = if (a.cubukUstte) UST_CUBUK + 8.dp else 8.dp, alt = if (a.cubukUstte) 8.dp else ALT_CUBUK + 8.dp)
         val panelAcik = ui.panel != Panel.YOK && ui.panel != Panel.SEKMELER
         // Katmanlar AYRI PENCEREDE açılır: WebView'ler kökteki Compose katmanlarının
         // üstüne çizilebiliyor; ayrı pencere her zaman en üstte kalır.

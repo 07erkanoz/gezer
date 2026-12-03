@@ -128,6 +128,20 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun sekmeUyutSec(b: Boolean) { sekmeUyut = b; t.edit().putBoolean("sekmeUyut", b).apply() }
 
+    /** Yüzen indirme simgesi: indirme sürerken sayfanın üstünde ilerlemeyi gösterir. */
+    var indirmeSimgesi by mutableStateOf(t.getBoolean("indirmeSimgesi", true))
+        private set
+    fun indirmeSimgesiSec(b: Boolean) { indirmeSimgesi = b; t.edit().putBoolean("indirmeSimgesi", b).apply() }
+    /** Simgenin yeri: hangi kenarda (sağ: true) ve yüksekliğin oranı. */
+    var indirmeSimgesiSagda by mutableStateOf(t.getBoolean("indirmeSimgesiSagda", true))
+        private set
+    var indirmeSimgesiY by mutableStateOf(t.getFloat("indirmeSimgesiY", 0.62f))
+        private set
+    fun indirmeSimgesiYer(sagda: Boolean, oran: Float) {
+        indirmeSimgesiSagda = sagda; indirmeSimgesiY = oran
+        t.edit().putBoolean("indirmeSimgesiSagda", sagda).putFloat("indirmeSimgesiY", oran).apply()
+    }
+
     /** Sesli video oynarken uygulamadan çıkınca video yüzen pencerede sürsün. */
     var videoYuzen by mutableStateOf(t.getBoolean("videoYuzen", true))
         private set

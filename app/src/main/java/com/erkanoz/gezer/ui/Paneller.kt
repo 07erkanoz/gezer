@@ -656,6 +656,10 @@ private fun ColumnScope.IndirmelerPaneli(e: MainActivity, ui: ArayuzDurumu) {
                     modifier = Modifier.fillMaxWidth().height(6.dp), color = Renk.Soluk, trackColor = Renk.Panel2, drawStopIndicator = {})
             }
         }
+        item {
+            AnahtarSatiri("Yüzen indirme simgesi", "İndirme sürerken sayfanın üstünde ilerlemeyi gösterir; sürükleyip kenara taşıyabilirsin.",
+                e.app.ayarlar.indirmeSimgesi) { e.app.ayarlar.indirmeSimgesiSec(it) }
+        }
         if (y.liste.isEmpty()) item {
             Text("Henüz indirme yok. Sayfalardan indirdiğin dosyalar burada toplanır.", color = Renk.Soluk,
                 fontSize = 15.sp, modifier = Modifier.padding(8.dp))
