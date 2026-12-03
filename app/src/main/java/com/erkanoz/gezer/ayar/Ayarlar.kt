@@ -123,6 +123,11 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
 
+    /** Kullanılmayan sekmeler uyutulsun (bellek boşalır; dokununca kaldığı yerden açılır). */
+    var sekmeUyut by mutableStateOf(t.getBoolean("sekmeUyut", true))
+        private set
+    fun sekmeUyutSec(b: Boolean) { sekmeUyut = b; t.edit().putBoolean("sekmeUyut", b).apply() }
+
     /** Sesli video oynarken uygulamadan çıkınca video yüzen pencerede sürsün. */
     var videoYuzen by mutableStateOf(t.getBoolean("videoYuzen", true))
         private set

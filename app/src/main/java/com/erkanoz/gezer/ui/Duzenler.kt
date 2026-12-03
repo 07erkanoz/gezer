@@ -492,7 +492,11 @@ private fun Serit(e: MainActivity, s: Sekme, goster: Boolean, odakli: Boolean, s
                         ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)))
                         s.adres.startsWith("https://") -> Icon(Icons.Filled.Lock, null, tint = Renk.Soluk, modifier = Modifier.size(13.dp))
                     }
-                    Text(if (s.baslangicSayfasi) "Yeni sekme" else s.alan.ifBlank { gorunenAdres(s.adres) }, color = Renk.Soluk,
+                    Text(when {
+                        s.baslangicSayfasi -> "Yeni sekme"
+                        PdfAdres.mi(s.adres) -> "PDF · " + PdfAdres.ad(s.adres).removeSuffix(".pdf")
+                        else -> s.alan.ifBlank { gorunenAdres(s.adres) }
+                    }, color = Renk.Soluk,
                         fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // Yükleme çizgisi: sayfaya bakan kenarda.

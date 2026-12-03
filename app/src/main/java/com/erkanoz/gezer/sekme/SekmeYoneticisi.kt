@@ -367,11 +367,55 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         goster(hedef)
     }
 
+    /** Uyutulan sekmenin WebView'i bırakılırken (Motor kendi kayıtlarını siler). */
+    var uyuyunca: (WebView) -> Unit = {}
+
+    /**
+     * Sekmeyi uyut: önizlemesi, geçmişi ve kaydırma yeri saklanır, WebView yok edilir
+     * (bellek boşalır). Ekrandaki sekmeler uyutulmaz.
+     */
+    fun uyut(s: Sekme) {
+        val wv = s.webView ?: return
+        if (s.id == etkinId || s.id == yanId) return
+        if (s.onizleme == null) onizlemeAl(s)
+        val b = android.os.Bundle()
+        s.uykuDurumu = runCatching { wv.saveState(b) }.getOrNull()?.let { b }
+        s.uykuKaydirma = wv.scrollY
+        wv.url?.takeIf { it.isNotBlank() }?.let { s.adres = it }
+        s.bekleyenAdres = s.adres.ifBlank { null }
+        uyuyunca(wv)
+        (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+        wv.stopLoading()
+        wv.destroy()
+        s.webView = null
+        s.kurulumNo++
+        s.uyuyor = true
+    }
+
+    /**
+     * Uyutulacak sekmeler: ekranda olmayan, `bosta` süresidir kullanılmayan ya da canlı sayısı
+     * `canliEnCok`u aşan (en eski önce) ve `uygun` olanlar.
+     */
+    fun uykuAdaylari(bosta: Long, canliEnCok: Int, uygun: (Sekme) -> Boolean): List<Sekme> {
+        val simdi = System.currentTimeMillis()
+        val canli = sekmeler.filter { it.webView != null && it.id != etkinId && it.id != yanId }.sortedBy { it.sonKullanim }
+        val fazla = (canli.size - canliEnCok).coerceAtLeast(0)
+        return canli.filterIndexed { i, s -> (i < fazla || simdi - s.sonKullanim > bosta) && uygun(s) }
+    }
+
     /** WebView yoksa kur ve bekleyen adresi yükle. */
     fun hazirla(s: Sekme): WebView {
         s.webView?.let { return it }
         val wv = webViewKur(s)
         s.webView = wv
+        s.uyuyor = false
+        // Uyutulmuş sekme: geçmişiyle geri gelir (geri tuşu çalışır); kaydırma yeri sayfa bitince verilir.
+        val durum = s.uykuDurumu
+        s.uykuDurumu = null
+        if (durum != null && runCatching { wv.restoreState(durum) }.getOrNull() != null) {
+            s.bekleyenAdres = null
+            return wv
+        }
         s.bekleyenAdres?.let { wv.loadUrl(it) }
         s.bekleyenAdres = null
         return wv

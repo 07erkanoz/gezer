@@ -226,6 +226,7 @@ fun AdresCubugu(
     val kilitli = sekme?.gizli == true && e.gizliKilitli
     val kisa = when {
         kilitli -> "Kilitli"
+        PdfAdres.mi(adres) -> "PDF · " + PdfAdres.ad(adres).removeSuffix(".pdf")
         adres.startsWith("file://") && adres.endsWith(".mht") ->
             "Çevrimdışı · " + android.net.Uri.decode(adres.substringAfterLast('/')).removeSuffix(".mht")
         else -> sekme?.alan?.ifBlank { gorunenAdres(adres) } ?: ""
@@ -432,6 +433,7 @@ fun SayfaAlani(e: MainActivity, sekme: Sekme, modifier: Modifier = Modifier) {
     val baslangic = sekme.adres.isBlank() && sekme.webView == null
     // Yeni sekmede zemin yok: duvar kâğıdı (kökte ya da bölmede) görünsün.
     if (sekme.gizli && e.gizliKilitli) { GizliKilitEkrani(e, modifier); return }
+    if (PdfAdres.mi(sekme.adres)) { PdfIcerik(e, sekme, modifier); return }
     Box(modifier.background(if (baslangic) Color.Transparent else Renk.Beyaz)) {
         if (baslangic) BaslangicSayfasi(e, sekme, Modifier.fillMaxSize())
         else WebIcerik(e, sekme, Modifier.fillMaxSize())

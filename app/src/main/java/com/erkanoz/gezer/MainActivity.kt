@@ -321,6 +321,52 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // ── ŞİFRELİ YEDEK ──
+    private var yedekParolasi: CharArray? = null
+    /** Yedek işleniyor (parola türetme ~1 sn): ayarlarda gösterilir. */
+    var yedekSuruyor by mutableStateOf(false)
+        private set
+
+    private val yedekKaydet = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val parola = yedekParolasi; yedekParolasi = null
+        if (uri == null || parola == null) return@registerForActivityResult
+        yedekSuruyor = true
+        lifecycleScope.launch {
+            val sonuc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val b = com.erkanoz.gezer.ayar.Yedek.olustur(this@MainActivity, parola)
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(b) }
+                }
+            }
+            parola.fill(' ')
+            yedekSuruyor = false
+            bildir(if (sonuc.isSuccess) "Yedek kaydedildi. Parolayı unutma: onsuz açılamaz." else "Yedek kaydedilemedi: ${sonuc.exceptionOrNull()?.message}")
+        }
+    }
+
+    private val yedekAc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val parola = yedekParolasi; yedekParolasi = null
+        if (uri == null || parola == null) return@registerForActivityResult
+        yedekSuruyor = true
+        lifecycleScope.launch {
+            val sonuc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.erkanoz.gezer.ayar.Yedek.coz(com.erkanoz.gezer.ayar.Yedek.oku(this@MainActivity, uri), parola) }
+            }
+            parola.fill(' ')
+            val veri = sonuc.getOrElse { yedekSuruyor = false; bildir(it.message ?: "Yedek açılamadı."); return@launch }
+            // Doğrulandı: yaz ve uygulamayı yeniden başlat (bellekteki eski veri üstüne yazmasın).
+            com.erkanoz.gezer.ayar.Yedek.yaz(this@MainActivity, veri)
+            bildir("Yedek geri yüklendi. Gezer yeniden başlıyor…")
+            val yeniden = packageManager.getLaunchIntentForPackage(packageName)!!
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            startActivity(yeniden)
+            Runtime.getRuntime().exit(0)
+        }
+    }
+
+    fun yedekOlustur(parola: CharArray) { yedekParolasi = parola; kilitAtla = true; yedekKaydet.launch(com.erkanoz.gezer.ayar.Yedek.dosyaAdi()) }
+    fun yedektenYukle(parola: CharArray) { yedekParolasi = parola; kilitAtla = true; yedekAc.launch(arrayOf("*/*")) }
+
     private val yerImiDosyasi = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@registerForActivityResult
         val html = runCatching { contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } }.getOrNull()
@@ -348,7 +394,13 @@ class MainActivity : FragmentActivity() {
         )
         motor = Motor(this, sekmeler, uyap, app)
         sekmeler.webViewKur = motor::kur
-        sekmeler.yerelArsiv = motor::arsivAdresiMi
+        // Geri açılabilecek yerel adresler: çevrimdışı sayfa (.mht) ve İndirmeler'deki PDF.
+        sekmeler.yerelArsiv = { a -> motor.arsivAdresiMi(a) || com.erkanoz.gezer.ui.PdfAdres.dosya(app.indirmeler.klasor, a) != null }
+        // Sayfadan indirilen PDF iner inmez Gezer'de açılır (iki bölmede karşı bölmede).
+        app.indirmeler.bitince = { i ->
+            if (i.pdfMi && System.currentTimeMillis() - i.zaman < 5 * 60_000L && !isFinishing) pdfAc(i.dosyaAdi)
+        }
+        sekmeler.uyuyunca = motor::unuttur
         sekmeler.kapaninca = { s -> uyap.sekmeKapandi(s.id); s.webView?.let(motor::unuttur) }
         sekmeler.gizlilerBitti = { motor.gizliVeriyiSil(); gizliKilitli = false }
         sekmeler.gizliDesteklenmiyor = {
@@ -364,6 +416,15 @@ class MainActivity : FragmentActivity() {
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
         niyetIsle(intent)
 
+        // Sekme uyutma: dakikada bir, 10 dakikadır bakılmayan ya da 6'yı aşan canlı sekmeler.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    kotlinx.coroutines.delay(60_000)
+                    motor.sekmeleriUyut(bosta = 10 * 60_000L, canliEnCok = 6)
+                }
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { bilgi ->
@@ -551,6 +612,26 @@ class MainActivity : FragmentActivity() {
     fun yerImiAktar() { kilitAtla = true; yerImiDosyasi.launch(arrayOf("text/html", "text/plain", "*/*")) }
 
     fun dosyaSec(niyet: Intent) { kilitAtla = true; dosyaSecimi.launch(niyet) }
+
+    /**
+     * İndirmeler'deki PDF'i Gezer'de aç: zaten açıksa o sekmeye geçer (sayfaya gider); değilse
+     * iki bölmede karşı bölmede, tek bölmede yeni sekmede.
+     */
+    fun pdfAc(dosyaAdi: String, sayfa: Int = 0) {
+        val adres = com.erkanoz.gezer.ui.PdfAdres.adres(dosyaAdi, sayfa)
+        val y = sekmeler
+        val acik = y.sekmeler.firstOrNull { com.erkanoz.gezer.ui.PdfAdres.mi(it.adres) && com.erkanoz.gezer.ui.PdfAdres.ad(it.adres) == dosyaAdi }
+        if (acik != null) {
+            if (sayfa > 0) { acik.adres = adres; acik.kurulumNo++ }
+            if (acik.id == y.etkinId || acik.id == y.yanId) y.bolmeyeOdaklan(acik) else y.goster(acik)
+            return
+        }
+        val o = y.odakta
+        if (genisEkran && o != null) {
+            if (y.bolunmus) y.karsiBolmeyeKoy(y.yeni(adres, goster = false), o)
+            else y.yeni(adres, yanBolmede = true)
+        } else y.yeni(adres)
+    }
 
     fun bildir(metin: String) = Toast.makeText(this, metin, Toast.LENGTH_SHORT).show()
 
@@ -752,6 +833,16 @@ class MainActivity : FragmentActivity() {
             else -> return false
         }
         return true
+    }
+
+    /** Sistem bellek istiyor: ekranda olmayan sekmelerin hepsi uyutulur (Gezer öldürülmesin). */
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+            motor.sekmeleriUyut(bosta = 0, canliEnCok = 0)
     }
 
     override fun onDestroy() {

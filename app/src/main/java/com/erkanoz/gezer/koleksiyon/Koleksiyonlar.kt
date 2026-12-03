@@ -26,6 +26,8 @@ data class Alinti(val id: Long, val metin: String, val adres: String, val baslik
     /** Dilekçe/not için kaynak gösterimi. */
     fun kaynakli(): String {
         val tarih = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale("tr")).format(zaman)
+        // Gezer içi PDF: adres yerine dosya adı ve sayfa (başlıkta zaten var).
+        if (sayfa.startsWith("gezer-pdf:")) return "“${metin}”\n— $baslik (Kayıt: $tarih)"
         return "“${metin}”\n— ${baslik.ifBlank { sayfa }}, $sayfa (Erişim: $tarih)"
     }
 
@@ -143,10 +145,11 @@ class Koleksiyonlar(ctx: Context) {
 
     fun notSil(adres: String) { notlar.remove(anahtar(adres)); yaz() }
 
-    fun alintiEkle(sayfa: String, baslik: String, metin: String): Alinti? {
+    /** `metneBaglanti`: web sayfasında adres metnin kendisine gider; PDF'te adres zaten sayfayı gösterir. */
+    fun alintiEkle(sayfa: String, baslik: String, metin: String, metneBaglanti: Boolean = true): Alinti? {
         val m = metin.replace(Regex("[ \\t]+"), " ").trim().take(4000)
         if (m.isEmpty()) return null
-        val a = Alinti(System.currentTimeMillis(), m, Alinti.metneGiden(sayfa, m), baslik, System.currentTimeMillis())
+        val a = Alinti(System.currentTimeMillis(), m, if (metneBaglanti) Alinti.metneGiden(sayfa, m) else sayfa, baslik, System.currentTimeMillis())
         alintilar.add(0, a)
         yaz()
         return a

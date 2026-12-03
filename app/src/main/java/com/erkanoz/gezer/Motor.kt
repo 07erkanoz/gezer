@@ -141,6 +141,10 @@ class Motor(
             bildirimIzni()
             val i = app.indirmeler.baslat(adres, ua ?: kimlik, tanim, tur, s.adres, cerez = cerez(s, adres), gizli = s.gizli)
             e.bildir(if (i == null) "Bu indirme türü henüz desteklenmiyor." else "İndiriliyor: ${i.dosyaAdi}")
+            // Yalnız bu dosya için açılmış boş sekme (geçmişi yok, adresi dosyanın kendisi) kapanır:
+            // yoksa uygulama yeniden açılınca sayfa yeniden yüklenip dosya tekrar inerdi (Chrome da kapatır).
+            if (i != null && !wv.canGoBack() && (s.adres == adres || wv.url.isNullOrBlank() || wv.url == adres || wv.url == "about:blank"))
+                wv.post { if (sekmeler.sekmeler.contains(s)) sekmeler.kapat(s) }
         }
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
@@ -260,6 +264,31 @@ class Motor(
     }
 
     fun unuttur(wv: WebView) { engelSitesi.remove(wv) }
+
+    /** Sayfada yazılmış ama gönderilmemiş bir şey var mı (uyutmadan önce: yazılan kaybolmasın). */
+    private val YAZI_DENETIMI = "(function(){try{var a=document.activeElement;" +
+        "if(a&&(a.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))return true;" +
+        "var l=document.querySelectorAll('input,textarea');for(var i=0;i<l.length;i++){var e=l[i];" +
+        "if(e.type==='hidden'||e.type==='password'||e.type==='checkbox'||e.type==='radio'||e.type==='submit'||e.type==='button')continue;" +
+        "if(e.value&&e.value!==e.defaultValue)return true;}return false;}catch(x){return true;}})()"
+
+    /**
+     * Kullanılmayan sekmeleri uyut. Uyutulmaz: ekrandakiler, ses/video çalanlar, yüklenmekte
+     * olanlar, AvukatOS/UYAP (iş uygulaması, durumu sayfada) ve içinde yazılmış metin olanlar.
+     */
+    fun sekmeleriUyut(bosta: Long, canliEnCok: Int) {
+        if (!app.ayarlar.sekmeUyut) return
+        val adaylar = sekmeler.uykuAdaylari(bosta, canliEnCok) { s ->
+            !s.videoSesli && s.ilerleme >= 100 && s.adres.startsWith("http") &&
+                com.erkanoz.gezer.uyap.UyapKoprusu.KOKENLER.none { (s.webView?.url ?: s.adres).startsWith("$it/") || (s.webView?.url ?: s.adres) == it }
+        }
+        adaylar.forEach { s ->
+            val wv = s.webView ?: return@forEach
+            wv.evaluateJavascript(YAZI_DENETIMI) { r ->
+                if (r == "false" && s.webView === wv && sekmeler.sekmeler.contains(s)) sekmeler.uyut(s)
+            }
+        }
+    }
 
     /**
      * Sayfalar kendi görünümleriyle açılır. Yalnız ayarlarda "sayfaları koyulaştır"
@@ -448,6 +477,12 @@ class Motor(
         override fun onPageFinished(view: WebView, url: String) {
             val s = sekmeler.bul(view) ?: return
             s.ilerleme = 100
+            // Uykudan dönen sekme kaldığı yere kayar (sayfa kendi düzenini kurduktan sonra).
+            if (s.uykuKaydirma > 0) {
+                val k = s.uykuKaydirma
+                s.uykuKaydirma = 0
+                view.postDelayed({ if (view.scrollY < k / 2) view.scrollTo(0, k) }, 250)
+            }
             sekmeler.kaydet() // uygulama aniden kapansa da sekmeler kaybolmasın
             view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) s.baslik = it }
             if (!s.gizli) app.gecmis.ekle(url, view.title)
@@ -1143,6 +1178,7 @@ class Motor(
                         val i = app.indirmeler.yerelEkle(g.ad, g.tur, g.kaynak) { f -> g.gecici.copyTo(f, overwrite = true) }
                         g.gecici.delete()
                         e.bildir(if (i != null) "İndirildi: ${i.dosyaAdi}" else "Dosya kaydedilemedi.")
+                        i?.let { app.indirmeler.bitince?.invoke(it) }
                     }
                 }
                 "hata" -> gelenler.remove(id)?.let { runCatching { it.cikti.close() }; it.gecici.delete(); e.bildir("Dosya okunamadı.") }

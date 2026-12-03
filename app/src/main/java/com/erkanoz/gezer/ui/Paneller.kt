@@ -267,6 +267,10 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }
             }
         }
+        AnahtarSatiri("Kullanılmayan sekmeleri uyut",
+            "10 dakikadır bakılmayan sekmeler belleği boşaltır (en çok 6 sekme canlı kalır). Dokununca kaldığı yerden, geçmişi ve kaydırma yeriyle açılır. Ses çalan, yazı yazılmış ve AvukatOS sekmeleri uyutulmaz.", a.sekmeUyut) {
+            a.sekmeUyutSec(it)
+        }
         AnahtarSatiri("Video yüzen pencerede sürsün",
             "Sesli bir video oynarken uygulamadan çıkınca video küçük pencerede oynamaya devam eder. Tam ekran videoda çift dokun: 10 sn atla; solda kaydır: parlaklık, sağda: ses; basılı tut: 2× hız.", a.videoYuzen) {
             a.videoYuzenSec(it); e.pipGuncelle()
@@ -277,6 +281,16 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "Uygulama koyu temadayken siteler de koyu açılır; koyu görünümü olmayanlar koyulaştırılır. Kapalıyken her site kendi açık renginde açılır. Yeni açılan sekmelerde geçerli olur.", a.sayfaKoyu) {
             a.sayfaKoyuSec(it); e.sayfaTemasiniYenile()
         }
+        Text("Yedek", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        var yedekKipi by remember { mutableStateOf<Boolean?>(null) } // true: oluştur, false: geri yükle
+        Text("Ayarlar, sekmeler, çalışma alanları, yer imleri, koleksiyonlar, alıntılar, notlar ve geçmiş tek dosyada, senin parolanla şifreli. " +
+            "Şifre kasası telefonun kilidine bağlı olduğu için yedeğe girmez.", color = Renk.Soluk, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { yedekKipi = true }, enabled = !e.yedekSuruyor,
+                colors = ButtonDefaults.buttonColors(containerColor = Renk.Yazi, contentColor = Renk.Murekkep)) { Text(if (e.yedekSuruyor) "İşleniyor…" else "Yedek oluştur") }
+            TextButton(onClick = { yedekKipi = false }, enabled = !e.yedekSuruyor) { Text("Yedekten geri yükle", color = Renk.Yazi) }
+        }
+        yedekKipi?.let { olustur -> YedekParolasi(olustur, kapat = { yedekKipi = null }) { p -> if (olustur) e.yedekOlustur(p) else e.yedektenYukle(p) } }
         Text("Gizlilik", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         AnahtarSatiri("Reklam ve izleyici engelleyici",
             "${e.app.engelleyici.sayi} reklam ağı ve izleyici. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
@@ -685,6 +699,10 @@ private fun IndirmeSatiri(e: MainActivity, i: Indirme) {
                 Durum.DURAKLADI, Durum.HATA -> { d("Sürdür") { y.surdur(i) }; d("İptal") { y.iptal(i) } }
                 Durum.BITTI -> {
                     if (i.uzanti.equals("mht", true)) d("Aç") { e.motor.arsivAc(y.dosya(i)); e.ui.panel = Panel.YOK }
+                    else if (i.pdfMi) {
+                        d("Aç") { e.pdfAc(i.dosyaAdi); e.ui.panel = Panel.YOK }
+                        d("Dışarıda") { e.disariAc(y.acmaNiyeti(i)) }
+                    }
                     else d("Aç") { e.disariAc(y.acmaNiyeti(i)) }
                     // Belgeler (UDF, PDF, Word...) Folio'da açılır: önizleme, düzenleme, PDF'e çevirme.
                     val folio = remember { e.folioPaketi() }
@@ -1215,6 +1233,7 @@ private val FOLIO_TURLERI = setOf("udf", "pdf", "docx", "doc", "odt", "rtf", "xl
  */
 fun alintiyaGit(e: MainActivity, a: com.erkanoz.gezer.koleksiyon.Alinti) {
     val y = e.sekmeler
+    if (PdfAdres.mi(a.adres)) { e.pdfAc(PdfAdres.ad(a.adres), PdfAdres.sayfa(a.adres)); return }
     val acik = y.sekmeler.firstOrNull { !it.gizli && (it.webView?.url ?: it.adres).substringBefore('#') == a.sayfa.substringBefore('#') }
     if (acik?.webView != null) {
         if (acik.id == y.etkinId || acik.id == y.yanId) y.bolmeyeOdaklan(acik) else y.goster(acik)
@@ -1226,4 +1245,34 @@ fun alintiyaGit(e: MainActivity, a: com.erkanoz.gezer.koleksiyon.Alinti) {
     }
     val o = y.odakta
     if (y.bolunmus && o != null && !o.gizli) y.karsiBolmedeAc(o, a.adres) else y.yeni(a.adres)
+}
+
+/** Yedek parolası: oluştururken iki kez (en az 8 karakter), geri yüklerken bir kez ve uyarıyla. */
+@Composable
+private fun YedekParolasi(olustur: Boolean, kapat: () -> Unit, tamam: (CharArray) -> Unit) {
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    val gecerli = if (olustur) p1.length >= 8 && p1 == p2 else p1.isNotEmpty()
+    AlertDialog(
+        onDismissRequest = kapat,
+        title = { Text(if (olustur) "Yedek parolası" else "Yedekten geri yükle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (olustur) "Bu parola olmadan yedek açılamaz; Gezer parolayı saklamaz. En az 8 karakter."
+                    else "Şu anki ayarlar, sekmeler, yer imleri, koleksiyonlar ve geçmiş yedektekiyle DEĞİŞTİRİLİR; ardından Gezer yeniden başlar.",
+                    fontSize = 14.sp)
+                androidx.compose.material3.OutlinedTextField(p1, { p1 = it }, singleLine = true, label = { Text("Parola") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                if (olustur) androidx.compose.material3.OutlinedTextField(p2, { p2 = it }, singleLine = true, label = { Text("Parola (tekrar)") },
+                    isError = p2.isNotEmpty() && p1 != p2,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+            }
+        },
+        confirmButton = { TextButton(onClick = { val p = p1.toCharArray(); p1 = ""; p2 = ""; kapat(); tamam(p) }, enabled = gecerli) {
+            Text(if (olustur) "Dosyayı kaydet" else "Dosyayı seç")
+        } },
+        dismissButton = { TextButton(onClick = kapat) { Text("Vazgeç") } },
+    )
 }

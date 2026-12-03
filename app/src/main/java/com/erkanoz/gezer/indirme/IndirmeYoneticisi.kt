@@ -54,6 +54,8 @@ class Indirme(
     @Volatile var surum: String? = null
 
     val uzanti: String get() = dosyaAdi.substringAfterLast('.', "").uppercase().take(4)
+    /** PDF mi (uzantıya ya da sunucunun bildirdiği türe göre). */
+    val pdfMi: Boolean get() = uzanti.equals("pdf", true) || tur.equals("application/pdf", true)
 }
 
 /**
@@ -73,6 +75,9 @@ class IndirmeYoneticisi(private val ctx: Context) {
 
     init { yukle() }
 
+    /** Bir indirme bitti (ağdan ya da sayfanın kendi oluşturduğu dosya): Gezer PDF'i kendisi açar. */
+    var bitince: ((Indirme) -> Unit)? = null
+
     val surenSayisi: Int get() = liste.count { it.durum == Durum.SURUYOR }
 
     fun dosya(i: Indirme) = File(klasor, i.dosyaAdi)
@@ -83,7 +88,12 @@ class IndirmeYoneticisi(private val ctx: Context) {
     fun baslat(adres: String, ua: String, icerikTanimi: String?, tur: String?, kaynak: String, cerez: String? = null,
                gizli: Boolean = false): Indirme? {
         if (adres.startsWith("blob:")) return null
-        val ad = benzersiz(temizAd(URLUtil.guessFileName(adres, icerikTanimi, tur)))
+        var tahmin = URLUtil.guessFileName(adres, icerikTanimi, tur)
+        // "1706.03762" gibi adlarda noktadan sonrası uzantı sanılır: tür belliyse doğru uzantıyı ekle.
+        val beklenen = tur?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it.substringBefore(';').trim()) }
+        val mevcut = tahmin.substringAfterLast('.', "")
+        if (beklenen != null && android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(mevcut.lowercase()) == null) tahmin += ".$beklenen"
+        val ad = benzersiz(temizAd(tahmin))
         val i = Indirme(System.nanoTime(), adres, ad, tur ?: "application/octet-stream", kaynak, ua, System.currentTimeMillis())
         i.cerez = cerez
         i.gizli = gizli
@@ -230,7 +240,7 @@ class IndirmeYoneticisi(private val ctx: Context) {
     private suspend fun tamamla(i: Indirme, gecici: File, hedef: File, boyut: Long) {
         if (hedef.exists()) hedef.delete()
         check(gecici.renameTo(hedef)) { "Dosya kaydedilemedi." }
-        withContext(Dispatchers.Main) { i.inen = boyut; i.toplam = boyut; i.durum = Durum.BITTI }
+        withContext(Dispatchers.Main) { i.inen = boyut; i.toplam = boyut; i.durum = Durum.BITTI; bitince?.invoke(i) }
     }
 
     private fun baglan(i: Indirme, baslangic: Long): HttpURLConnection {

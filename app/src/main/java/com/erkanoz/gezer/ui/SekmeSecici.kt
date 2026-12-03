@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronRight
@@ -234,6 +235,7 @@ private fun SeciciKarti(e: MainActivity, s: Sekme, yanYana: Boolean, kokGenislik
                 fontWeight = if (odakta) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (bolmede) Icon(Icons.Filled.VerticalSplit, "Bölmede açık", tint = Renk.Soluk, modifier = Modifier.size(14.dp))
+            else if (s.uyuyor) Icon(Icons.Filled.Bedtime, "Uyuyor: bellek boşaltıldı, dokununca kaldığı yerden açılır", tint = Renk.Soluk, modifier = Modifier.size(14.dp))
             IkonDugme(Icons.Filled.Close, "Sekmeyi kapat", { y.kapat(s) }, boyut = 36.dp, renk = Renk.Soluk)
         }
         Box(Modifier.fillMaxWidth().aspectRatio(0.82f).padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
