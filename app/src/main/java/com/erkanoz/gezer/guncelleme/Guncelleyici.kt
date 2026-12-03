@@ -163,7 +163,9 @@ class Guncelleyici(private val ctx: Context) {
         val id = pi.createSession(p)
         pi.openSession(id).use { o ->
             o.openWrite("gezer.apk", 0, apk.length()).use { yaz -> apk.inputStream().use { it.copyTo(yaz) }; o.fsync(yaz) }
-            val niyet = Intent(SONUC).setPackage(ctx.packageName)
+            // Açık (explicit) niyet: alıcının intent-filter'ı yok; eylem adıyla gönderilen yayın ona ulaşmaz
+            // ve Android'in "Güncelle" onay ekranı hiç açılmazdı.
+            val niyet = Intent(ctx, GuncellemeAlici::class.java).setAction(SONUC)
             val bekleyen = PendingIntent.getBroadcast(ctx, id, niyet, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             o.commit(bekleyen.intentSender)
         }
@@ -208,7 +210,9 @@ class GuncellemeAlici : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val onay = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                ctx.startActivity(onay.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                runCatching { ctx.startActivity(onay.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
+                    Toast.makeText(ctx, "Kurulum onayı açılamadı: Gezer'i açıkken yeniden \"Güncelle\"ye bas.", Toast.LENGTH_LONG).show()
+                }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
             else -> Toast.makeText(ctx, "Güncelleme kurulamadı: " +
