@@ -22,6 +22,17 @@ import org.json.JSONObject
  * (kapak ekranı) yalnız ODAKTAKİ sekme görünür ama bölme bilgisi korunur;
  * telefon yeniden açılınca iki sayfa yerine döner.
  */
+/**
+ * Kayıtlı sekme çifti (çalışma alanı): iki sayfa, sol–sağ sırası, bölme oranı ve sabit bölme.
+ * Örn. "Dava dosyası + UYAP evrakı". Tek dokunuşla aynı düzen geri gelir.
+ */
+data class SekmeCifti(
+    val id: Long, val ad: String,
+    val sol: String, val solBaslik: String,
+    val sag: String, val sagBaslik: String,
+    val oran: Float, val sabitSol: Boolean, val sabitSag: Boolean,
+)
+
 class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     val sekmeler = mutableStateListOf<Sekme>()
     var etkinId by mutableLongStateOf(-1L)
@@ -54,6 +65,82 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     fun bul(webView: WebView): Sekme? = sekmeler.firstOrNull { it.webView === webView }
 
     /** Yeni sekme. `yanBolmede`: sağ bölmede açılır ve odak oraya geçer. */
+    // ── SEKME ÇİFTLERİ ──
+    val ciftler = mutableStateListOf<SekmeCifti>()
+
+    private fun sekmeAdresi(s: Sekme) = s.webView?.url ?: s.adres
+
+    /** Şu anki iki bölmeyi çift olarak kaydet (aynı adlı varsa güncellenir). */
+    fun ciftKaydet(ad: String): SekmeCifti? {
+        val sol = etkin ?: return null
+        val sag = yan ?: return null
+        if (sol.gizli || sag.gizli) return null
+        val adi = ad.trim().ifBlank { "${sol.alan.ifBlank { "Sayfa" }} + ${sag.alan.ifBlank { "Sayfa" }}" }.take(60)
+        val eski = ciftler.indexOfFirst { it.ad.equals(adi, ignoreCase = true) }
+        val c = SekmeCifti(if (eski >= 0) ciftler[eski].id else System.currentTimeMillis(), adi,
+            sekmeAdresi(sol), sol.gorunenBaslik, sekmeAdresi(sag), sag.gorunenBaslik, bolmeOrani, sol.sabit, sag.sabit)
+        if (eski >= 0) ciftler[eski] = c else ciftler.add(0, c)
+        ciftleriYaz()
+        return c
+    }
+
+    /**
+     * Çifti aç. Adresi zaten açık olan sekme yeniden kullanılır (sayfa yeniden yüklenmez,
+     * kaydırma yeri korunur); yoksa arka planda açılır.
+     */
+    fun ciftAc(c: SekmeCifti) {
+        fun bulYaDaAc(adres: String, haric: Long?): Sekme =
+            sekmeler.firstOrNull { !it.gizli && it.id != haric && sekmeAdresi(it) == adres }
+                ?: sekmeler.firstOrNull { !it.gizli && it.id != haric && sekmeAdresi(it).substringBefore('#') == adres.substringBefore('#') }
+                ?: yeni(adres, goster = false)
+        onizlemeAl(odakta)
+        val sol = bulYaDaAc(c.sol, null)
+        val sag = bulYaDaAc(c.sag, sol.id)
+        _buyuk = 0
+        etkinId = sol.id; yanId = sag.id; odakYan = false
+        bolmeOrani = c.oran.coerceIn(0.2f, 0.8f)
+        sol.sabit = c.sabitSol; sag.sabit = c.sabitSag
+        val simdi = System.currentTimeMillis()
+        sol.sonKullanim = simdi; sag.sonKullanim = simdi
+        // Sıra kaydedildiği an en üste: başlangıç sayfasında son kullanılan önde.
+        ciftler.indexOfFirst { it.id == c.id }.takeIf { it > 0 }?.let { ciftler.add(0, ciftler.removeAt(it)); ciftleriYaz() }
+        kaydet()
+    }
+
+    fun ciftSil(c: SekmeCifti) { ciftler.removeAll { it.id == c.id }; ciftleriYaz() }
+
+    fun ciftAdlandir(c: SekmeCifti, ad: String) {
+        val i = ciftler.indexOfFirst { it.id == c.id }
+        if (i >= 0 && ad.isNotBlank()) { ciftler[i] = ciftler[i].copy(ad = ad.trim().take(60)); ciftleriYaz() }
+    }
+
+    /** Ekrandaki iki bölme bir kayıtlı çiftle aynı mı (yerleşim panelinde "kayıtlı" göstermek için). */
+    fun ekrandakiCift(): SekmeCifti? {
+        val sol = etkin?.let(::sekmeAdresi) ?: return null
+        val sag = yan?.let(::sekmeAdresi) ?: return null
+        return ciftler.firstOrNull { it.sol == sol && it.sag == sag }
+    }
+
+    private fun ciftleriYaz() {
+        val d = JSONArray()
+        ciftler.forEach { c ->
+            d.put(JSONObject().put("id", c.id).put("ad", c.ad).put("sol", c.sol).put("solB", c.solBaslik)
+                .put("sag", c.sag).put("sagB", c.sagBaslik).put("oran", c.oran.toDouble())
+                .put("sabitSol", c.sabitSol).put("sabitSag", c.sabitSag))
+        }
+        tercihler.edit().putString("ciftler", d.toString()).apply()
+    }
+
+    private fun ciftleriOku() {
+        val d = runCatching { JSONArray(tercihler.getString("ciftler", "[]")) }.getOrNull() ?: return
+        for (i in 0 until d.length()) {
+            val o = d.optJSONObject(i) ?: continue
+            ciftler.add(SekmeCifti(o.optLong("id"), o.optString("ad"), o.optString("sol"), o.optString("solB"),
+                o.optString("sag"), o.optString("sagB"), o.optDouble("oran", 0.5).toFloat(),
+                o.optBoolean("sabitSol"), o.optBoolean("sabitSag")))
+        }
+    }
+
     /** Kayıtlı `file://` adresi geri açılabilecek bir çevrimdışı sayfa mı (Motor denetler). */
     var yerelArsiv: (String) -> Boolean = { false }
 
@@ -319,13 +406,15 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         val dizi = JSONArray()
         val zamanlar = JSONArray()
         val gruplar = JSONArray()
-        kalici.forEach { dizi.put(it.webView?.url ?: it.adres); zamanlar.put(it.sonKullanim); gruplar.put(it.grup ?: "") }
+        val sabitler = JSONArray()
+        kalici.forEach { dizi.put(it.webView?.url ?: it.adres); zamanlar.put(it.sonKullanim); gruplar.put(it.grup ?: ""); sabitler.put(it.sabit) }
         val kapanan = JSONArray()
         kapananlar.forEach { kapanan.put(JSONObject().put("a", it.adres).put("b", it.baslik).put("z", it.zaman).put("r", it.arsiv)) }
         val o = JSONObject()
             .put("sekmeler", dizi)
             .put("zamanlar", zamanlar)
             .put("gruplar", gruplar)
+            .put("sabitler", sabitler)
             .put("kapanan", kapanan)
             .put("etkin", kalici.indexOfFirst { it.id == etkinId })
             .put("yan", kalici.indexOfFirst { it.id == yanId })
@@ -335,18 +424,21 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     }
 
     fun geriYukle() {
+        ciftleriOku()
         val ham = tercihler.getString("sekmeler", null)
         runCatching {
             val o = JSONObject(ham ?: return@runCatching)
             val dizi = o.getJSONArray("sekmeler")
             val zamanlar = o.optJSONArray("zamanlar")
             val gruplar = o.optJSONArray("gruplar")
+            val sabitler = o.optJSONArray("sabitler")
             for (i in 0 until dizi.length()) {
                 // Web sayfaları ve İndirmeler'deki çevrimdışı sayfalar (.mht) geri açılır.
                 val adres = dizi.optString(i).takeIf { it.startsWith("http") || yerelArsiv(it) }.orEmpty()
                 sekmeler.add(Sekme(++sonId, adres).apply {
                     zamanlar?.optLong(i)?.takeIf { it > 0 }?.let { sonKullanim = it }
                     grup = gruplar?.optString(i)?.takeIf { it.isNotBlank() }
+                    sabit = sabitler?.optBoolean(i) == true
                 })
             }
             o.optJSONArray("kapanan")?.let { k ->

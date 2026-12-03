@@ -392,6 +392,12 @@ class Motor(
             if (uyap.gezinmedenOnce(s, adres)) return true
             val sema = req.url.scheme?.lowercase()
             if (sema == "http" || sema == "https") {
+                // Sabit bölme: dokunulan her bağlantı (aynı site dahil) karşı bölmede açılır; bu sayfa
+                // yerinde ve kaydırma konumunda kalır. Yönlendirmeler ve betik gezinmeleri sayılmaz.
+                if (s.sabit && req.hasGesture() && !req.isRedirect && adres.substringBefore('#') != view.url.orEmpty().substringBefore('#')) {
+                    sekmeler.karsiBolmedeAc(s, adres)
+                    return true
+                }
                 // Kullanıcının dokunduğu, BAŞKA SİTEYE giden bağlantı: ayara göre yeni sekme ya da yan bölme.
                 val mod = app.ayarlar.baglanti
                 if (mod != BaglantiAcma.AYNI_SEKME && req.hasGesture() && !req.isRedirect &&
@@ -641,6 +647,7 @@ class Motor(
             if (!wv.sekme.gizli) {
                 menu.add(android.view.Menu.NONE, 0x6E01, 0, "Vurgula")
                 menu.add(android.view.Menu.NONE, 0x6E02, 1, "Nota ekle")
+                menu.add(android.view.Menu.NONE, 0x6E03, 2, "Alıntıla")
             }
             return sonuc
         }
@@ -658,6 +665,14 @@ class Motor(
                         val adres = wv.url ?: s.adres
                         app.koleksiyonlar.vurguEkle(adres, s.gorunenBaslik, t)
                         s.notAcik = true
+                    }
+                }
+                // Kaynaklı alıntı: metin + sayfa başlığı + adres + tarih. Bağlantısı metnin kendisine gider.
+                0x6E03 -> wv.evaluateJavascript("(function(){var s=window.getSelection();return s?String(s):''})()") { j ->
+                    val t = jsDize(j).trim()
+                    if (t.isNotBlank()) {
+                        app.koleksiyonlar.alintiEkle(wv.url ?: s.adres, s.gorunenBaslik, t)
+                        e.bildir("Alıntılandı (kaynağıyla) · Koleksiyonlar › Alıntılar")
                     }
                 }
                 else -> return asil.onActionItemClicked(m, item)

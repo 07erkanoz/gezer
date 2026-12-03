@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.SpaceDashboard
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.animation.togetherWith
@@ -70,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -204,6 +208,9 @@ fun TarayiciEkrani(e: MainActivity) {
             s?.okuma != null -> s.okuma = null
             e.cubukGizli -> e.cubukGizli = false
             s?.webView?.canGoBack() == true -> s.webView?.goBack()
+            // Sabit bölmeden açılan sayfanın geçmişi bitti: sabit sayfaya (liste, arama sonucu) dön.
+            y.bolunmus && s != null && (if (s.id == y.yanId) y.etkin else y.yan)?.sabit == true ->
+                (if (s.id == y.yanId) y.etkin else y.yan)?.let { y.bolmeyeOdaklan(it) }
             s?.disaridan == true -> { y.kapat(s); e.moveTaskToBack(true) }
             s?.uygulama == true -> e.moveTaskToBack(true)
             e.tamEkranKipi -> e.tamEkranKipi = false
@@ -462,6 +469,11 @@ private fun Serit(e: MainActivity, s: Sekme, goster: Boolean, odakli: Boolean, s
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GeriDugmesi(e, boyut = 44.dp)
+                    if (s.sabit) Box(Modifier.size(36.dp).clip(RoundedCornerShape(50)).clickable {
+                        s.sabit = false; e.sekmeler.kaydet(); e.bildir("Sabitleme kaldırıldı.")
+                    }.semantics { contentDescription = "Sabit bölme: dokun, sabitlemeyi kaldır" }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.PushPin, null, tint = Renk.Yazi, modifier = Modifier.size(18.dp))
+                    }
                     AdresCubugu(e, s, Modifier.weight(1f), yukseklik = if (ustte) 40.dp else 36.dp,
                         etiket = if (s.gizli) "Gizli" else null, zemin = alan)
                     SekmeSayaciKucuk(e, boyut = 44.dp)
@@ -473,6 +485,7 @@ private fun Serit(e: MainActivity, s: Sekme, goster: Boolean, odakli: Boolean, s
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (s.sabit) Icon(Icons.Filled.PushPin, "Sabit", tint = Renk.Soluk, modifier = Modifier.size(15.dp))
                     val ikon = if (s.gizli) null else e.app.ikonlar.ikon(s.adres)
                     when {
                         s.gizli -> Icon(Icons.Filled.VisibilityOff, null, tint = Renk.Soluk, modifier = Modifier.size(14.dp))
@@ -803,6 +816,7 @@ fun YerlesimPaneli(e: MainActivity, kapat: () -> Unit) {
                     }
                 }
             }
+            CalismaAlanlari(e, kaydedilebilir = true, kapat = kapat)
             Text("İpucu: ayırıcıyı hızla bir yana fırlat → öbür bölme öne çıkar; kenardaki tutamağa dokun → geri. Çift dokun: tam ekran.",
                 color = Renk.Soluk, fontSize = 12.sp)
         }
@@ -827,5 +841,90 @@ private fun UygulamaDugmesi(e: MainActivity, s: Sekme, modifier: Modifier) {
             androidx.compose.material3.DropdownMenuItem(text = { Text("Paylaş") }, onClick = { menu = false; e.paylas(s.adres, s.gorunenBaslik) })
             androidx.compose.material3.DropdownMenuItem(text = { Text("Gezer'de aç") }, onClick = { menu = false; s.uygulama = false; e.cubukGizli = false })
         }
+    }
+}
+
+/**
+ * Çalışma alanları (kayıtlı sekme çiftleri). Yerleşim panelinde ekrandaki çift adla kaydedilir;
+ * başlangıç sayfasında yalnız liste. Dokun: çift aynı düzenle açılır. Uzun bas: adlandır / sil.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun CalismaAlanlari(e: MainActivity, kaydedilebilir: Boolean, kapat: () -> Unit, modifier: Modifier = Modifier) {
+    val y = e.sekmeler
+    val ciftler = y.ciftler
+    val ekrandaki = y.ekrandakiCift()
+    val kaydetVar = kaydedilebilir && y.bolunmus && y.etkin?.gizli != true && y.yan?.gizli != true
+    if (ciftler.isEmpty() && !kaydetVar) return
+    var ad by remember { mutableStateOf("") }
+    var adlandirilan by remember { mutableStateOf<com.erkanoz.gezer.sekme.SekmeCifti?>(null) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Çalışma alanları", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (kaydetVar) {
+            if (ekrandaki != null) Text("Ekrandaki düzen kayıtlı: “${ekrandaki.ad}”", color = Renk.Soluk, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val ipucu = "${y.etkin?.alan.orEmpty()} + ${y.yan?.alan.orEmpty()}"
+                androidx.compose.foundation.text.BasicTextField(
+                    ad, { ad = it.take(60) }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Renk.Yazi, fontSize = 15.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Renk.Yazi),
+                    modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(50)).background(Renk.Panel)
+                        .padding(horizontal = 16.dp).wrapContentHeight(Alignment.CenterVertically),
+                    decorationBox = { ic -> Box { if (ad.isEmpty()) Text("Ad (ör. Dava + evrak) · $ipucu", color = Renk.Soluk, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); ic() } },
+                )
+                androidx.compose.material3.Button(onClick = {
+                    y.ciftKaydet(ad)?.let { e.bildir("Kaydedildi: ${it.ad}") }
+                    ad = ""
+                }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Renk.Yazi, contentColor = Renk.Murekkep)) {
+                    Text(if (ekrandaki != null && ad.isBlank()) "Güncelle" else "Kaydet")
+                }
+            }
+        }
+        if (ciftler.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(ciftler.size, key = { ciftler[it].id }) { i ->
+                val c = ciftler[i]
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Column(
+                        Modifier.width(184.dp).clip(RoundedCornerShape(16.dp)).background(Renk.Panel)
+                            .combinedClickable(onClick = { y.ciftAc(c); kapat() }, onLongClick = { menu = true })
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // İki bölmenin küçük çizimi: solun ve sağın simgesi, oran kadar genişlikte.
+                        Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(c.sol to c.sabitSol, c.sag to c.sabitSag).forEachIndexed { j, (adres, sabit) ->
+                                Box(Modifier.weight(if (j == 0) c.oran else 1f - c.oran).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(Renk.Panel2),
+                                    contentAlignment = Alignment.Center) {
+                                    val ikon = e.app.ikonlar.ikon(adres)
+                                    if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
+                                    else Text(com.erkanoz.gezer.sekme.alanAdi(adres).take(1).uppercase(), color = Renk.Yazi, fontSize = 14.sp)
+                                    if (sabit) Icon(Icons.Filled.PushPin, null, tint = Renk.Soluk,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp))
+                                }
+                            }
+                        }
+                        Text(c.ad, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${com.erkanoz.gezer.sekme.alanAdi(c.sol)} · ${com.erkanoz.gezer.sekme.alanAdi(c.sag)}", color = Renk.Soluk,
+                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Aç") }, onClick = { menu = false; y.ciftAc(c); kapat() })
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; adlandirilan = c })
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; y.ciftSil(c); e.bildir("Silindi: ${c.ad}") })
+                    }
+                }
+            }
+        }
+    }
+    adlandirilan?.let { c ->
+        var yeniAd by remember(c.id) { mutableStateOf(c.ad) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { adlandirilan = null },
+            title = { Text("Çalışma alanının adı") },
+            text = { androidx.compose.material3.OutlinedTextField(yeniAd, { yeniAd = it.take(60) }, singleLine = true) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { y.ciftAdlandir(c, yeniAd); adlandirilan = null }) { Text("Kaydet") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { adlandirilan = null }) { Text("Vazgeç") } },
+        )
     }
 }

@@ -1,5 +1,8 @@
 package com.erkanoz.gezer.ui
 
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.SpaceDashboard
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.foundation.layout.offset
@@ -731,6 +734,16 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
                     Kutucuk(Icons.Filled.LibraryAdd, "Koleksiyona", onClick = kapat { ui.koleksiyonaEkle = s; ui.panel = Panel.KOLEKSIYONLAR })
                     Kutucuk(Icons.Filled.Screenshot, "Görüntü", onClick = kapat { e.motor.ekranGoruntusu(s) })
                     Kutucuk(Icons.Filled.Print, "PDF", onClick = kapat { e.yazdir(s) })
+                }
+                satir {
+                    // Sabit bölme: bu sayfa yerinde kalır, bağlantılar karşı bölmede açılır.
+                    Kutucuk(Icons.Filled.PushPin, if (s.sabit) "Sabit" else "Sabitle", secili = s.sabit, onClick = kapat {
+                        s.sabit = !s.sabit
+                        e.sekmeler.kaydet()
+                        e.bildir(if (s.sabit) "Sabitlendi: bu sayfadaki bağlantılar yan bölmede açılacak." else "Sabitleme kaldırıldı.")
+                    })
+                    Kutucuk(Icons.Filled.SpaceDashboard, "Çalışma alanı", onClick = kapat { ui.yerlesim = true })
+                    Kutucuk(Icons.Filled.FormatQuote, "Alıntılar", onClick = kapat { ui.koleksiyonaEkle = null; ui.panel = Panel.KOLEKSIYONLAR })
                 }
                 satir {
                     Kutucuk(Icons.Filled.OfflinePin, "Çevrimdışı", onClick = kapat { e.motor.cevrimdisiKaydet(s) })

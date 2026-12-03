@@ -42,6 +42,8 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
 
     /** Aşağı çekip yenileme: 0 (yok) … 1 (bırakınca yenilenir). */
     var cekis by androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Bölme sabit: bu sayfada dokunulan bağlantılar karşı bölmede açılır, bu sayfa yerinde kalır. */
+    var sabit by mutableStateOf(false)
     /** Sayfada sesli bir video oynuyor mu (yüzen pencere için) ve videonun en/boy oranı. */
     var videoSesli by mutableStateOf(false)
     var videoOran = android.util.Rational(16, 9)

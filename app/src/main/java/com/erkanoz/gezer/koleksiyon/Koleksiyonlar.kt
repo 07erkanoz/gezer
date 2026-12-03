@@ -16,6 +16,33 @@ data class Koleksiyon(val id: Long, val ad: String, val ogeler: List<KoleksiyonO
 data class SayfaNotu(val adres: String, val baslik: String, val metin: String, val vurgular: List<String>, val zaman: Long)
 
 /**
+ * Kaynaklı alıntı: seçilen metin, geldiği sayfanın başlığı ve adresiyle, kayıt zamanı.
+ * `adres` metne giden bağlantıdır (`#:~:text=`): açılınca sayfa o yere kayar ve metni vurgular.
+ */
+data class Alinti(val id: Long, val metin: String, val adres: String, val baslik: String, val zaman: Long) {
+    /** Metin parçası olmadan sayfanın adresi. */
+    val sayfa: String get() = adres.substringBefore("#:~:")
+
+    /** Dilekçe/not için kaynak gösterimi. */
+    fun kaynakli(): String {
+        val tarih = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale("tr")).format(zaman)
+        return "“${metin}”\n— ${baslik.ifBlank { sayfa }}, $sayfa (Erişim: $tarih)"
+    }
+
+    companion object {
+        /** Seçili metne doğrudan giden adres (metin parçası bağlantısı, Chrome'daki "Vurguya bağlantı" gibi). */
+        fun metneGiden(adres: String, metin: String): String {
+            val temiz = metin.replace(Regex("\\s+"), " ").trim()
+            val kelimeler = temiz.split(' ')
+            fun kod(s: String) = android.net.Uri.encode(s).replace("-", "%2D").replace(",", "%2C").replace("&", "%26")
+            val parca = if (kelimeler.size <= 10) kod(temiz)
+                else kod(kelimeler.take(5).joinToString(" ")) + "," + kod(kelimeler.takeLast(5).joinToString(" "))
+            return adres.substringBefore('#') + "#:~:text=" + parca
+        }
+    }
+}
+
+/**
  * Koleksiyonlar (Edge gibi) ve sayfa notları/vurguları. Hepsi yalnız bu
  * telefonda, uygulamanın kendi klasöründe durur.
  */
@@ -24,6 +51,8 @@ class Koleksiyonlar(ctx: Context) {
     val liste = mutableStateListOf<Koleksiyon>()
     /** Anahtar: parçasız adres (`#...` atılır). */
     val notlar = mutableStateMapOf<String, SayfaNotu>()
+    /** Kaynaklı alıntılar, en yenisi başta. */
+    val alintilar = mutableStateListOf<Alinti>()
 
     init {
         runCatching {
@@ -43,6 +72,11 @@ class Koleksiyonlar(ctx: Context) {
                 val v = x.optJSONArray("v") ?: JSONArray()
                 val not = SayfaNotu(x.getString("a"), x.optString("b"), x.optString("m"), (0 until v.length()).map { v.getString(it) }, x.optLong("z"))
                 notlar[anahtar(not.adres)] = not
+            }
+            val a = o.optJSONArray("alintilar") ?: JSONArray()
+            for (i in 0 until a.length()) {
+                val x = a.getJSONObject(i)
+                alintilar.add(Alinti(x.getLong("id"), x.getString("m"), x.getString("a"), x.optString("b"), x.optLong("z")))
             }
         }
     }
@@ -109,6 +143,17 @@ class Koleksiyonlar(ctx: Context) {
 
     fun notSil(adres: String) { notlar.remove(anahtar(adres)); yaz() }
 
+    fun alintiEkle(sayfa: String, baslik: String, metin: String): Alinti? {
+        val m = metin.replace(Regex("[ \\t]+"), " ").trim().take(4000)
+        if (m.isEmpty()) return null
+        val a = Alinti(System.currentTimeMillis(), m, Alinti.metneGiden(sayfa, m), baslik, System.currentTimeMillis())
+        alintilar.add(0, a)
+        yaz()
+        return a
+    }
+
+    fun alintiSil(a: Alinti) { alintilar.removeAll { it.id == a.id }; yaz() }
+
     private fun yaz() {
         val k = JSONArray()
         liste.forEach { x ->
@@ -120,6 +165,8 @@ class Koleksiyonlar(ctx: Context) {
         notlar.values.forEach { x ->
             n.put(JSONObject().put("a", x.adres).put("b", x.baslik).put("m", x.metin).put("v", JSONArray(x.vurgular)).put("z", x.zaman))
         }
-        runCatching { dosya.writeText(JSONObject().put("koleksiyonlar", k).put("notlar", n).toString()) }
+        val a = JSONArray()
+        alintilar.forEach { x -> a.put(JSONObject().put("id", x.id).put("m", x.metin).put("a", x.adres).put("b", x.baslik).put("z", x.zaman)) }
+        runCatching { dosya.writeText(JSONObject().put("koleksiyonlar", k).put("notlar", n).put("alintilar", a).toString()) }
     }
 }

@@ -540,6 +540,39 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }
             }
         }
+        if (k.alintilar.isNotEmpty() && eklenecek == null) {
+            item(key = "alintilar") {
+                Text("Alıntılar · kaynaklarıyla", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 12.dp, start = 4.dp))
+            }
+            items(k.alintilar, key = { "a:" + it.id }) { a ->
+                val tarih = remember(a.zaman) { java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale("tr")).format(a.zaman) }
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel)
+                        .clickable { alintiyaGit(e, a); ui.panel = Panel.YOK }
+                        .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row {
+                        Box(Modifier.padding(top = 2.dp, end = 10.dp).width(3.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(Renk.Soluk))
+                        Text(a.metin, color = Renk.Yazi, fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 10.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val ikon = e.app.ikonlar.ikon(a.sayfa)
+                        if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)))
+                        Text(listOf(a.baslik.ifBlank { alanAdi(a.sayfa) }, alanAdi(a.sayfa), tarih).distinct().joinToString(" · "),
+                            color = Renk.Soluk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(start = if (ikon != null) 6.dp else 0.dp))
+                        IkonDugme(Icons.Filled.ContentCopy, "Kaynağıyla kopyala", {
+                            e.motor.kopyala(a.kaynakli()); e.bildir("Kaynağıyla kopyalandı")
+                        }, boyut = 36.dp, renk = Renk.Soluk)
+                        IkonDugme(Icons.Filled.Share, "Paylaş", { e.metinPaylas(a.kaynakli(), a.baslik) }, boyut = 36.dp, renk = Renk.Soluk)
+                        IkonDugme(Icons.Filled.Delete, "Alıntıyı sil", { k.alintiSil(a) }, boyut = 36.dp, renk = Renk.Soluk)
+                    }
+                }
+            }
+        }
         val notlar = k.notlar.values.sortedByDescending { it.zaman }
         if (notlar.isNotEmpty() && eklenecek == null) {
             item(key = "notlar") {
@@ -837,6 +870,8 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                     e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, genislik.padding(bottom = 12.dp)) }
                     VarsayilanKarti(e, genislik.padding(bottom = 12.dp))
                     SikSiteOnerisi(e, genislik.padding(bottom = 12.dp))
+                    // Kayıtlı sekme çiftleri: tek dokunuşla iki bölmeli düzen geri gelir.
+                    CalismaAlanlari(e, kaydedilebilir = false, kapat = {}, modifier = genislik.padding(bottom = 16.dp))
                     Spacer(Modifier.height(8.dp))
                     val imler = e.app.yerImleri.liste.take(sutun * 3 - 1)
                     FlowRow(
@@ -1173,3 +1208,22 @@ private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: (
 
 /** Folio'nun açtığı belge uzantıları. */
 private val FOLIO_TURLERI = setOf("udf", "pdf", "docx", "doc", "odt", "rtf", "xlsx", "txt", "md", "html")
+
+/**
+ * Alıntının kaynağına dön. Sayfa zaten açıksa o sekmeye geçip metni bulur ve oraya kayar
+ * (yeniden yüklemez); değilse metne giden bağlantıyla açar — iki bölmede karşı bölmede.
+ */
+fun alintiyaGit(e: MainActivity, a: com.erkanoz.gezer.koleksiyon.Alinti) {
+    val y = e.sekmeler
+    val acik = y.sekmeler.firstOrNull { !it.gizli && (it.webView?.url ?: it.adres).substringBefore('#') == a.sayfa.substringBefore('#') }
+    if (acik?.webView != null) {
+        if (acik.id == y.etkinId || acik.id == y.yanId) y.bolmeyeOdaklan(acik) else y.goster(acik)
+        val parca = a.metin.replace(Regex("\\s+"), " ").trim().take(80)
+        acik.webView?.evaluateJavascript("(function(t){try{var s=window.getSelection();s.removeAllRanges();" +
+            "if(window.find(t,false,false,true)){var r=s.getRangeAt(0).getBoundingClientRect();window.scrollBy(0,r.top-innerHeight/3);}}catch(x){}})(" +
+            org.json.JSONObject.quote(parca) + ")", null)
+        return
+    }
+    val o = y.odakta
+    if (y.bolunmus && o != null && !o.gizli) y.karsiBolmedeAc(o, a.adres) else y.yeni(a.adres)
+}
