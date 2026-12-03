@@ -204,6 +204,13 @@ fun TarayiciEkrani(e: MainActivity) {
         }
     }
 
+    // Yüzen pencere: yalnız video (sayfadaki video betikle pencereyi kaplar); çubuk, panel yok.
+    if (e.pipModu) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (!e.tamEkranVar) (e.sekmeler.odakta)?.let { if (it.webView != null) WebIcerik(e, it, Modifier.fillMaxSize()) }
+        }
+        return
+    }
     var kokGenislik by remember { mutableIntStateOf(1) }
     Box(Modifier.fillMaxSize().background(if (gizliKok) Color(0xFF17151C) else anaPalet.murekkep).onSizeChanged { kokGenislik = it.width }) {
         if (duvarTam) DuvarKagidi(a, Modifier.fillMaxSize())
@@ -229,6 +236,7 @@ fun TarayiciEkrani(e: MainActivity) {
         }
         if (panelAcik) UstKatman({ ui.panel = Panel.YOK }, bulanik = true) { PanelKatmani(e, ui, genis && !masa) }
         ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
+        ui.baglam?.let { BaglamMenusu(e, it) }
         if (odakta?.uygulama == true && !masa) UygulamaDugmesi(e, odakta, Modifier.align(Alignment.TopEnd))
         if (ui.yerlesim) UstKatman({ ui.yerlesim = false }, bulanik = true) { YerlesimPaneli(e) { ui.yerlesim = false } }
     }

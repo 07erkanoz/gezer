@@ -123,6 +123,11 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
 
+    /** Sesli video oynarken uygulamadan çıkınca video yüzen pencerede sürsün. */
+    var videoYuzen by mutableStateOf(t.getBoolean("videoYuzen", true))
+        private set
+    fun videoYuzenSec(b: Boolean) { videoYuzen = b; t.edit().putBoolean("videoYuzen", b).apply() }
+
     /** Adres çubuğu: üstte (A, Chrome gibi; varsayılan) ya da altta ince şerit (C, Opera gibi). */
     var cubukUstte by mutableStateOf(t.getBoolean("cubukUst", true))
         private set

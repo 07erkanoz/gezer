@@ -42,6 +42,11 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
 
     /** Aşağı çekip yenileme: 0 (yok) … 1 (bırakınca yenilenir). */
     var cekis by androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Sayfada sesli bir video oynuyor mu (yüzen pencere için) ve videonun en/boy oranı. */
+    var videoSesli by mutableStateOf(false)
+    var videoOran = android.util.Rational(16, 9)
+    /** Son oynayan videonun bulunduğu çerçeveye komut kanalı (iframe içindeki oynatıcılar dahil). */
+    var videoKanal: androidx.webkit.JavaScriptReplyProxy? = null
     /** Adres çubuğunun hâli (sekmeye özgü): 0 = görünür, 1 = kaydırılıp çekildi. */
     var cubukK by androidx.compose.runtime.mutableFloatStateOf(0f)
     /** Üst çubuk kipinde sayfanın en son yerleştirildiği kayma (px) ve çubuk payı (px). */

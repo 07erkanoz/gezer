@@ -145,6 +145,21 @@ class ArayuzDurumu {
     var qr by mutableStateOf<String?>(null)
     /** İki bölme yerleşim paneli (Windows döşeme gibi) açık mı. */
     var yerlesim by mutableStateOf(false)
+
+    /** Uzun basma menüsü; parmak kaldırılmadan kaydırılırken parmağın ekrandaki yeri. */
+    var baglam by mutableStateOf<BaglamIstegi?>(null)
+        private set
+    var baglamVurgu by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+    val baglamAlanlari = HashMap<BaglamEylemi, androidx.compose.ui.geometry.Rect>()
+    fun baglamAc(i: BaglamIstegi) { baglamAlanlari.clear(); baglamVurgu = null; baglam = i }
+    fun baglamKapat() { baglam = null; baglamVurgu = null; baglamAlanlari.clear() }
+    fun baglamSec(o: BaglamEylemi) { baglamKapat(); o.eylem() }
+    /** Uzun basıp kaldırmadan kaydırılan parmak kalktı: üstünde durduğu seçenek seçilir. */
+    fun baglamParmakKalkti(x: Float, y: Float) {
+        val n = androidx.compose.ui.geometry.Offset(x, y)
+        baglamVurgu = null
+        baglamAlanlari.entries.firstOrNull { it.value.contains(n) }?.key?.let { baglamSec(it) }
+    }
 }
 
 @Composable

@@ -6,6 +6,8 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
@@ -144,6 +146,8 @@ class Motor(
         }
         // Bölünmüş görünümde dokunulan bölme odak alır (adres çubuğu onu yönetir).
         wv.setOnTouchListener { _, olay ->
+            // Uzun basma menüsü parmak ekrandayken açıldı: kaydırıp bırakmak menüden seçer.
+            if (menuDokunus(olay)) { if (olay.actionMasked != MotionEvent.ACTION_DOWN) e.parmakBasili = false; return@setOnTouchListener true }
             // Yüzen çubuk yalnız odaktaki bölmenin dokunuşunu izler.
             if (olay.actionMasked == MotionEvent.ACTION_DOWN) sekmeler.bul(wv)?.let { sekmeler.bolmeyeOdaklan(it) }
             if (sekmeler.odakta?.webView === wv) e.cubukDokunus(olay, wv)
@@ -194,6 +198,7 @@ class Motor(
         formYardimcisiniKur(wv)
         kaydirmaIzleyicisiniKur(wv)
         indirmeYakalayicisiniKur(wv)
+        videoKanaliniKur(wv)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             WebViewCompat.addDocumentStartJavaScript(wv, OYNATMA_BETIGI, setOf("*"))
         return wv
@@ -407,6 +412,7 @@ class Motor(
             if (s.bulAcik) { view.clearMatches(); s.bulAcik = false; s.bulSonuc = 0 to 0 }
             view.settings.textZoom = app.ayarlar.yaziBoyutu(alanAdi(url))
             uyap.belgeDegisti(s)
+            if (s.videoSesli || s.videoKanal != null) { s.videoSesli = false; s.videoKanal = null; e.pipGuncelle() }
             s.doldurTeklifi = null
             s.uyapDonus = null
             s.adres = url
@@ -789,46 +795,145 @@ class Motor(
 
     // ── UZUN BASMA: bağlantı ve görsel menüsü ────────────────────────────────
 
-    private fun uzunBasma(wv: WebView): Boolean {
-        val h = wv.hitTestResult
-        when (h.type) {
-            WebView.HitTestResult.SRC_ANCHOR_TYPE -> baglantiMenusu(h.extra, null)
-            WebView.HitTestResult.IMAGE_TYPE -> baglantiMenusu(null, h.extra)
-            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                val gorsel = h.extra
-                val isleyici = Handler(Looper.getMainLooper()) { m ->
-                    baglantiMenusu(m.data.getString("url"), gorsel); true
-                }
-                wv.requestFocusNodeHref(isleyici.obtainMessage())
-            }
-            else -> return false
+    /** Son dokunuşun ekrandaki yeri (uzun basma menüsü parmağın yanında açılır). */
+    private var dokunX = 0f
+    private var dokunY = 0f
+    /** Menü uzun basmayla açıldı, parmak hâlâ ekranda: kaydırıp bırakmak seçer. */
+    private var menuParmakta = false
+    private var menuBasX = 0f
+    private var menuBasY = 0f
+
+    /** WebView dokunuş dinleyicisinden: menü parmak ekrandayken açıldıysa hareketi menüye ver. */
+    private fun menuDokunus(olay: MotionEvent): Boolean {
+        if (olay.actionMasked == MotionEvent.ACTION_DOWN) { dokunX = olay.rawX; dokunY = olay.rawY; menuParmakta = false }
+        if (!menuParmakta) return false
+        if (e.ui.baglam == null) { menuParmakta = false; return false }
+        val yog = e.resources.displayMetrics.density
+        val kaydi = kotlin.math.hypot(olay.rawX - menuBasX, olay.rawY - menuBasY) > 16 * yog
+        when (olay.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (kaydi) e.ui.baglamVurgu = androidx.compose.ui.geometry.Offset(olay.rawX, olay.rawY)
+            MotionEvent.ACTION_UP -> { menuParmakta = false; if (kaydi) e.ui.baglamParmakKalkti(olay.rawX, olay.rawY) else e.ui.baglamVurgu = null }
+            MotionEvent.ACTION_CANCEL -> { menuParmakta = false; e.ui.baglamVurgu = null }
         }
         return true
     }
 
-    private fun baglantiMenusu(baglanti: String?, gorsel: String?) {
-        val secenekler = mutableListOf<Pair<String, () -> Unit>>()
-        if (baglanti != null && baglanti.startsWith("http")) {
-            val gizli = sekmeler.odakta?.gizli == true
-            secenekler += (if (gizli) "Yeni gizli sekmede aç" else "Yeni sekmede aç") to { sekmeler.yeni(baglanti, gizli = gizli) ; Unit }
-            if (!gizli) secenekler += "Gizli sekmede aç" to { sekmeler.yeni(baglanti, gizli = true); Unit }
-            if (e.genisEkran) secenekler += "Yan bölmede aç" to { sekmeler.yeni(baglanti, yanBolmede = true, gizli = gizli); Unit }
-            secenekler += "Arka planda aç" to { sekmeler.yeni(baglanti, goster = false, gizli = gizli); e.bildir("Arka planda açıldı") }
-            secenekler += "Bağlantıyı kopyala" to { kopyala(baglanti) }
+    private fun uzunBasma(wv: WebView): Boolean {
+        val h = wv.hitTestResult
+        val ekstra = h.extra
+        when (h.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                // Bağlantının adresi, yazısı (başlık) ve görseli birlikte istenir.
+                val gorsel = if (h.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) ekstra else null
+                val isleyici = Handler(Looper.getMainLooper()) { m ->
+                    val d = m.data
+                    val adres = d.getString("url")?.takeIf { it.isNotBlank() } ?: ekstra
+                    baglamMenusu(adres, gorsel ?: d.getString("src")?.takeIf { h.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE },
+                        d.getString("title")?.trim()?.takeIf { it.isNotBlank() })
+                    true
+                }
+                wv.requestFocusNodeHref(isleyici.obtainMessage())
+            }
+            WebView.HitTestResult.IMAGE_TYPE -> baglamMenusu(null, ekstra, null)
+            WebView.HitTestResult.PHONE_TYPE -> baglamMenusu("tel:${ekstra.orEmpty()}", null, null)
+            WebView.HitTestResult.EMAIL_TYPE -> baglamMenusu("mailto:${ekstra.orEmpty()}", null, null)
+            WebView.HitTestResult.GEO_TYPE -> baglamMenusu("geo:0,0?q=" + Uri.encode(ekstra.orEmpty()), null, ekstra)
+            else -> return false
         }
-        if (gorsel != null && (gorsel.startsWith("http") || gorsel.startsWith("data:"))) {
-            secenekler += "Görseli indir" to {
+        wv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        return true
+    }
+
+    private fun baglamMenusu(baglanti: String?, gorsel: String?, yazi: String?) {
+        val I = Icons.Filled
+        val l = mutableListOf<com.erkanoz.gezer.ui.BaglamEylemi>()
+        fun ekle(ad: String, ikon: androidx.compose.ui.graphics.vector.ImageVector, hizli: Boolean = false, f: () -> Unit) {
+            l += com.erkanoz.gezer.ui.BaglamEylemi(ad, ikon, hizli, f)
+        }
+        val gizli = sekmeler.odakta?.gizli == true
+        var baslik = yazi
+        var alt = ""
+        var simge: String? = null
+        val sema = baglanti?.substringBefore(':')?.lowercase()
+        when {
+            baglanti != null && (sema == "http" || sema == "https") -> {
+                simge = baglanti
+                alt = gorunenAdresKisa(baglanti)
+                if (baslik == null) baslik = alanAdi(baglanti).ifBlank { baglanti }
+                ekle(if (gizli) "Gizli sekme" else "Yeni sekme", I.Add, hizli = true) { sekmeler.yeni(baglanti, gizli = gizli) }
+                if (e.genisEkran) ekle("Yan bölme", I.VerticalSplit, hizli = true) { sekmeler.yeni(baglanti, yanBolmede = true, gizli = gizli) }
+                ekle("Kopyala", I.ContentCopy, hizli = true) { kopyala(baglanti) }
+                ekle("Paylaş", I.Share, hizli = true) { e.paylas(baglanti, baslik ?: "") }
+                ekle("Arka planda aç", I.Layers) { sekmeler.yeni(baglanti, goster = false, gizli = gizli); e.bildir("Arka planda açıldı") }
+                if (!gizli) ekle("Gizli sekmede aç", I.VisibilityOff) { sekmeler.yeni(baglanti, gizli = true) }
+                ekle("Başka uygulamada aç", I.OpenInNew) {
+                    e.disariAc(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(baglanti)), null))
+                }
+                ekle("QR kodu", I.QrCode2) { e.ui.qr = baglanti }
+                if (yazi != null) ekle("Bağlantı yazısını kopyala", I.TextFields) { kopyala(yazi) }
+            }
+            baglanti != null && sema == "tel" -> {
+                val no = Uri.decode(baglanti.substringAfter(':'))
+                baslik = no; alt = "Telefon numarası"
+                ekle("Ara", I.Call, hizli = true) { e.disariAc(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(no)))) }
+                ekle("Mesaj", I.Sms, hizli = true) { e.disariAc(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(no)))) }
+                ekle("Kopyala", I.ContentCopy, hizli = true) { kopyala(no) }
+                ekle("Kişilere ekle", I.PersonAdd, hizli = true) {
+                    e.disariAc(Intent(android.provider.ContactsContract.Intents.Insert.ACTION)
+                        .setType(android.provider.ContactsContract.RawContacts.CONTENT_TYPE)
+                        .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, no))
+                }
+            }
+            baglanti != null && sema == "mailto" -> {
+                val adres = Uri.decode(baglanti.substringAfter(':').substringBefore('?'))
+                baslik = adres; alt = "E-posta"
+                ekle("E-posta yaz", I.Email, hizli = true) { e.disariAc(Intent(Intent.ACTION_SENDTO, Uri.parse(baglanti))) }
+                ekle("Kopyala", I.ContentCopy, hizli = true) { kopyala(adres) }
+                ekle("Kişilere ekle", I.PersonAdd, hizli = true) {
+                    e.disariAc(Intent(android.provider.ContactsContract.Intents.Insert.ACTION)
+                        .setType(android.provider.ContactsContract.RawContacts.CONTENT_TYPE)
+                        .putExtra(android.provider.ContactsContract.Intents.Insert.EMAIL, adres))
+                }
+            }
+            baglanti != null && sema == "geo" -> {
+                alt = "Adres"
+                if (baslik == null) baslik = Uri.decode(baglanti.substringAfter("q="))
+                ekle("Haritada aç", I.Map, hizli = true) { e.disariAc(Intent(Intent.ACTION_VIEW, Uri.parse(baglanti))) }
+                ekle("Kopyala", I.ContentCopy, hizli = true) { kopyala(baslik ?: "") }
+            }
+            baglanti != null && baglanti.isNotBlank() && !baglanti.startsWith("javascript:") -> {
+                baslik = baslik ?: baglanti
+                ekle("Kopyala", I.ContentCopy, hizli = true) { kopyala(baglanti) }
+                ekle("Başka uygulamada aç", I.OpenInNew, hizli = true) {
+                    e.disariAc(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(baglanti)), null))
+                }
+            }
+        }
+        val gorselVar = gorsel != null && (gorsel.startsWith("http") || gorsel.startsWith("data:"))
+        if (gorselVar) {
+            gorsel!!
+            val yalniz = l.isEmpty()
+            if (yalniz) { baslik = "Görsel"; alt = if (gorsel.startsWith("http")) gorunenAdresKisa(gorsel) else "Sayfadaki görsel" }
+            ekle("Görseli indir", I.Download, hizli = yalniz) {
                 val i = app.indirmeler.baslat(gorsel, kimlik, null, null, sekmeler.odakta?.adres.orEmpty())
                 e.bildir(if (i == null) "Bu görsel indirilemiyor." else "İndiriliyor: ${i.dosyaAdi}")
             }
-            if (gorsel.startsWith("http")) secenekler += "Görseli yeni sekmede aç" to { sekmeler.yeni(gorsel); Unit }
+            if (gorsel.startsWith("http")) {
+                ekle("Görselle ara", I.ImageSearch, hizli = yalniz) {
+                    sekmeler.yeni("https://lens.google.com/uploadbyurl?url=" + Uri.encode(gorsel), gizli = gizli)
+                }
+                ekle("Görseli yeni sekmede aç", I.Image, hizli = yalniz) { sekmeler.yeni(gorsel, gizli = gizli) }
+                ekle("Görsel adresini kopyala", I.ContentCopy, hizli = yalniz) { kopyala(gorsel) }
+            }
         }
-        if (secenekler.isEmpty()) return
-        AlertDialog.Builder(e)
-            .setTitle(baglanti ?: gorsel?.take(120))
-            .setItems(secenekler.map { it.first }.toTypedArray()) { _, i -> secenekler[i].second() }
-            .show()
+        if (l.isEmpty()) return
+        menuParmakta = true; menuBasX = dokunX; menuBasY = dokunY
+        e.ui.baglamAc(com.erkanoz.gezer.ui.BaglamIstegi(baslik ?: "", alt, simge, if (gorselVar) gorsel else null, l, dokunX, dokunY))
     }
+
+    private fun gorunenAdresKisa(a: String) =
+        runCatching { Uri.decode(a) }.getOrDefault(a).removePrefix("https://").removePrefix("http://").removePrefix("www.").take(200)
+
 
     /** `hassas`: şifre ve tek kullanımlık kod; Android pano önizlemesinde göstermez. */
     fun kopyala(metin: String, hassas: Boolean = false) {
@@ -860,6 +965,42 @@ class Motor(
             e.cubukKaydirma(dy, iceriden = true)
         }
         WebViewCompat.addDocumentStartJavaScript(wv, ICTEN_KAYDIRMA, setOf("*"))
+    }
+
+    /**
+     * Video kanalı (`assets/video.js`, her çerçevede): sesli video oynayınca yüzen pencere
+     * hazırlanır; tam ekran hareketleri ve yüzen pencere düğmeleri komutlarını buradan yollar.
+     */
+    private fun videoKanaliniKur(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addWebMessageListener(wv, "gezerVideo", setOf("*")) { view, mesaj, _, _, cevap ->
+            val s = sekmeler.bul(view) ?: return@addWebMessageListener
+            val m = runCatching { JSONObject(mesaj.data ?: "") }.getOrNull() ?: return@addWebMessageListener
+            when (m.optString("t")) {
+                "oynuyor" -> {
+                    s.videoKanal = cevap
+                    val g = m.optInt("g"); val y = m.optInt("y")
+                    // Android yüzen pencerede 2.39:1 ile 1:2.39 arasını kabul eder.
+                    if (g > 0 && y > 0) s.videoOran = android.util.Rational(g, y).let { r ->
+                        when { r.toFloat() > 2.39f -> android.util.Rational(239, 100); r.toFloat() < 0.42f -> android.util.Rational(100, 239); else -> r }
+                    }
+                    s.videoSesli = true
+                }
+                "durdu" -> if (s.videoKanal == null || s.videoKanal === cevap) s.videoSesli = false
+            }
+            e.pipGuncelle()
+        }
+        WebViewCompat.addDocumentStartJavaScript(wv, VIDEO_BETIGI, setOf("*"))
+    }
+
+    private val VIDEO_BETIGI by lazy { e.assets.open("video.js").bufferedReader().use { it.readText() } }
+
+    /** Sekmedeki videoya komut: "atla,10", "hiz,2", "oynat", "pipAc"... Kanal yoksa ana çerçeveye. */
+    fun videoKomut(s: Sekme, komut: String) {
+        val k = s.videoKanal
+        if (k != null && runCatching { k.postMessage(komut) }.isSuccess) return
+        s.webView?.evaluateJavascript("window.gezerVideo&&window.gezerVideo.onmessage&&window.gezerVideo.onmessage({data:'$komut'})", null)
     }
 
     private val ICTEN_KAYDIRMA = "(function(){if(window.__gezerKaydir||!window.gezerKaydir)return;window.__gezerKaydir=1;" +

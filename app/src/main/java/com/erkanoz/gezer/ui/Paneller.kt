@@ -267,6 +267,10 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }
             }
         }
+        AnahtarSatiri("Video yüzen pencerede sürsün",
+            "Sesli bir video oynarken uygulamadan çıkınca video küçük pencerede oynamaya devam eder. Tam ekran videoda çift dokun: 10 sn atla; solda kaydır: parlaklık, sağda: ses; basılı tut: 2× hız.", a.videoYuzen) {
+            a.videoYuzenSec(it); e.pipGuncelle()
+        }
         AnahtarSatiri("Sayfalarda durum çubuğunu gizle",
             "Site açıkken saat ve pil çubuğu gizli kalır; görmek için ekranın üstünden aşağı kaydır.", a.durumGizle) { a.durumGizleSec(it) }
         AnahtarSatiri("Sayfaları koyulaştır",

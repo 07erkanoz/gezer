@@ -34,7 +34,10 @@ import com.erkanoz.gezer.uyap.UyapKoprusu
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
-    companion object { const val INDIRMELERI_AC = "com.erkanoz.gezer.INDIRMELER" }
+    companion object {
+        const val INDIRMELERI_AC = "com.erkanoz.gezer.INDIRMELER"
+        const val PIP_EYLEMI = "com.erkanoz.gezer.PIP"
+    }
 
     lateinit var app: GezerApp
     lateinit var sekmeler: SekmeYoneticisi
@@ -351,6 +354,8 @@ class MainActivity : FragmentActivity() {
         motor.gizliVeriyiSil(acilis = true)
         guncelleyici.gerekirseDenetle(app.ayarlar.guncellemeDenetle)
         getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(agIzleyici)
+        androidx.core.content.ContextCompat.registerReceiver(this, pipAlici, android.content.IntentFilter(PIP_EYLEMI),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         sekmeler.geriYukle()
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
         niyetIsle(intent)
@@ -547,16 +552,22 @@ class MainActivity : FragmentActivity() {
 
     fun tamEkranAc(gorunum: View, geri: WebChromeClient.CustomViewCallback) {
         if (tamEkranGorunum != null) { geri.onCustomViewHidden(); return }
-        tamEkranGorunum = gorunum
+        // Sitenin oynatıcısının üstüne hareket katmanı (çift dokun atla, kaydır ses/parlaklık, basılı tut 2×).
+        val s = sekmeler.odakta
+        val katman = com.erkanoz.gezer.video.VideoKatmani(this, gorunum, window,
+            ciftDokunmaKendinde = s?.alan?.let { it.endsWith("youtube.com") || it == "youtu.be" } == true) { k ->
+            sekmeler.odakta?.let { motor.videoKomut(it, k) }
+        }
+        tamEkranGorunum = katman
         tamEkranGeri = geri
-        (window.decorView as FrameLayout).addView(gorunum, FrameLayout.LayoutParams(
+        (window.decorView as FrameLayout).addView(katman, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        pipAyarla(true)
         tamEkranVar = true
+        pipGuncelle()
     }
 
     private var masaPaneli: View? = null
@@ -589,15 +600,64 @@ class MainActivity : FragmentActivity() {
     var tamEkranVar by mutableStateOf(false)
         private set
 
-    /** Tam ekran videodayken uygulamadan çıkılırsa video küçük pencerede sürer. */
-    private fun pipAyarla(acik: Boolean) {
+    /** Uygulama yüzen pencerede (resim içinde resim) mi. */
+    var pipModu by mutableStateOf(false)
+        private set
+    private var pipSekmesi: com.erkanoz.gezer.sekme.Sekme? = null
+
+    private val pipAlici = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            val s = pipSekmesi ?: sekmeler.odakta ?: return
+            motor.videoKomut(s, i.getStringExtra("k") ?: return)
+        }
+    }
+
+    private fun pipDugmesi(ikon: Int, ad: String, komut: String, no: Int) = android.app.RemoteAction(
+        android.graphics.drawable.Icon.createWithResource(this, ikon), ad, ad,
+        android.app.PendingIntent.getBroadcast(this, 700 + no, Intent(PIP_EYLEMI).setPackage(packageName).putExtra("k", komut),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+
+    /**
+     * Yüzen pencere: tam ekran videoda ya da sayfada SESLİ bir video oynarken uygulamadan
+     * çıkılırsa (ana ekran hareketi) video küçük pencerede sürer. Pencerede ⟲10 · oynat/durdur · 10⟳.
+     */
+    fun pipGuncelle() {
+        val s = if (pipModu) pipSekmesi ?: sekmeler.odakta else sekmeler.odakta
+        val uygun = app.ayarlar.videoYuzen && (tamEkranda || s?.videoSesli == true)
+        val oynuyor = s?.videoSesli == true || (tamEkranda && s?.videoKanal == null)
         runCatching {
             setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(android.util.Rational(16, 9))
-                .setAutoEnterEnabled(acik)
+                .setAspectRatio(s?.videoOran ?: android.util.Rational(16, 9))
+                .setAutoEnterEnabled(uygun || pipModu)
                 .setSeamlessResizeEnabled(true)
+                .setActions(listOf(
+                    pipDugmesi(android.R.drawable.ic_media_rew, "10 sn geri", "atla,-10", 0),
+                    if (oynuyor) pipDugmesi(android.R.drawable.ic_media_pause, "Durdur", "oynat", 1)
+                    else pipDugmesi(android.R.drawable.ic_media_play, "Oynat", "oynat", 1),
+                    pipDugmesi(android.R.drawable.ic_media_ff, "10 sn ileri", "atla,10", 2),
+                ))
                 .build())
         }
+    }
+
+    override fun onPictureInPictureModeChanged(acik: Boolean, yeni: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(acik, yeni)
+        if (acik) {
+            pipSekmesi = sekmeler.odakta
+            pipModu = true
+            // Sayfadaki video (tam ekran değilse) pencereyi kaplasın; sayfanın geri kalanı görünmez.
+            if (!tamEkranda) pipSekmesi?.let { motor.videoKomut(it, "pipAc") }
+        } else {
+            pipModu = false
+            val s = pipSekmesi
+            pipSekmesi = null
+            if (s != null) {
+                if (!tamEkranda) motor.videoKomut(s, "pipKapat")
+                // Pencere kapatıldı (✕): etkinlik arka planda kaldı, video da dursun.
+                if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) motor.videoKomut(s, "dur")
+            }
+        }
+        pipGuncelle()
     }
 
     fun tamEkranKapat() {
@@ -605,12 +665,15 @@ class MainActivity : FragmentActivity() {
         masaPaneli?.let { (window.decorView as FrameLayout).removeView(it) }
         masaPaneli = null
         (window.decorView as FrameLayout).removeView(g)
+        (g as? com.erkanoz.gezer.video.VideoKatmani)?.birak()
+        // Videoda ayarlanan parlaklık yalnız video içindi.
+        window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         tamEkranGorunum = null
         tamEkranGeri?.onCustomViewHidden()
         tamEkranGeri = null
         WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-        pipAyarla(false)
         tamEkranVar = false
+        pipGuncelle()
     }
 
     val tamEkranda: Boolean get() = tamEkranGorunum != null
@@ -687,6 +750,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(agIzleyici) }
+        runCatching { unregisterReceiver(pipAlici) }
         sekmeler.sekmeler.forEach { s -> s.webView?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() } }
         super.onDestroy()
     }
