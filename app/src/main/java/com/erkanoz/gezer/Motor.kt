@@ -1202,6 +1202,7 @@ class Motor(
             val kasa = app.kasa
             when (m.optString("t")) {
                 "form" -> {
+                    if (s.doldurTeklifi != null) return@addWebMessageListener
                     val kayitlar = kasa.kokeneGore(k)
                     if (kayitlar.isEmpty()) return@addWebMessageListener
                     // Tek hesap ve kasa AÇIK (son doğrulamadan 5 dk içinde): sormadan doldur.

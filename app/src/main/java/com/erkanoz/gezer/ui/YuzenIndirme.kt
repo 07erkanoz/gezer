@@ -83,8 +83,11 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
     // İndirmeler açıldıysa hata görüldü sayılır.
     LaunchedEffect(ui.panel) { if (ui.panel == Panel.INDIRMELER) y.gorulmemisHata = false }
 
+    // Duraklatılmış indirmeler tek başına simgeyi ekranda tutmaz (günlerce asılı kalmasın);
+    // yalnız biri inerken, yeni bitince ya da görülmemiş hata varken görünür.
+    var menuAcik by remember { mutableStateOf(false) }
     val gorunur = ui.panel == Panel.YOK && !e.tamEkranVar &&
-        (aktifler.isNotEmpty() || yeniBitti || y.gorulmemisHata)
+        (aktifler.any { it.durum == Durum.SURUYOR } || yeniBitti || y.gorulmemisHata || menuAcik)
 
     val suren = aktifler.filter { it.durum == Durum.SURUYOR }
     val hepsiDurdu = aktifler.isNotEmpty() && suren.isEmpty()
@@ -113,7 +116,6 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
             x.snapTo(if (a.indirmeSimgesiSagda) enSag else enSol)
             yy.snapTo(payPx + (enAlt - payPx) * a.indirmeSimgesiY)
         }
-        var menu by remember { mutableStateOf(false) }
         val titresim = LocalHapticFeedback.current
 
         AnimatedVisibility(
@@ -133,7 +135,7 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { ui.panel = Panel.INDIRMELER },
-                            onLongPress = { titresim.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
+                            onLongPress = { titresim.performHapticFeedback(HapticFeedbackType.LongPress); menuAcik = true },
                         )
                     }
                     .pointerInput(genislik, yukseklik) {
@@ -174,14 +176,14 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
                     Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(Renk.Ilerleme),
                     contentAlignment = Alignment.Center,
                 ) { Text("${aktifler.size}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("İndirmeleri aç") }, onClick = { menu = false; ui.panel = Panel.INDIRMELER })
+                DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
+                    DropdownMenuItem(text = { Text("İndirmeleri aç") }, onClick = { menuAcik = false; ui.panel = Panel.INDIRMELER })
                     if (suren.isNotEmpty()) DropdownMenuItem(text = { Text("Tümünü duraklat") },
-                        onClick = { menu = false; suren.forEach { y.duraklat(it) } })
+                        onClick = { menuAcik = false; suren.forEach { y.duraklat(it) } })
                     if (hepsiDurdu) DropdownMenuItem(text = { Text("Tümünü sürdür") },
-                        onClick = { menu = false; aktifler.forEach { y.surdur(it) } })
+                        onClick = { menuAcik = false; aktifler.forEach { y.surdur(it) } })
                     DropdownMenuItem(text = { Text("Simgeyi gizle") }, onClick = {
-                        menu = false; a.indirmeSimgesiSec(false)
+                        menuAcik = false; a.indirmeSimgesiSec(false)
                         e.bildir("Simge gizlendi. İndirmeler sayfasından yeniden açabilirsin.")
                     })
                 }

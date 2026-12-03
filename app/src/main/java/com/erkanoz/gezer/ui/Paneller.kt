@@ -267,6 +267,10 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }
             }
         }
+        AnahtarSatiri("Açılışta başlangıç sayfası",
+            "Uygulamayı kapatıp açınca ya da 30 dakikadan uzun ara verince boş başlangıç sayfası gelir; açık sekmeler \"Kaldığın yerden\"de durur. Kısa süre başka uygulamaya geçip dönünce sayfan yerinde kalır.", a.acilistaBaslangic) {
+            a.acilistaBaslangicSec(it)
+        }
         AnahtarSatiri("Kullanılmayan sekmeleri uyut",
             "10 dakikadır bakılmayan sekmeler belleği boşaltır (en çok 6 sekme canlı kalır). Dokununca kaldığı yerden, geçmişi ve kaydırma yeriyle açılır. Ses çalan, yazı yazılmış ve AvukatOS sekmeleri uyutulmaz.", a.sekmeUyut) {
             a.sekmeUyutSec(it)

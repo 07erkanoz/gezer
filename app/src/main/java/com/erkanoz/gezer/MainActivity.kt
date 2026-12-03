@@ -382,6 +382,8 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Uygulama gerçekten kapatılıp açıldı (sistemin arka planda öldürüp geri getirmesi değil).
+        sogukAcilis = savedInstanceState == null
         // Yalnız geliştirme sürümünde: sayfalar bilgisayardaki Chrome DevTools ile incelenebilir.
         if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         app = application as GezerApp
@@ -447,7 +449,7 @@ class MainActivity : FragmentActivity() {
 
     /** Başka uygulamadan açılan bağlantı ya da arama. */
     private fun niyetIsle(i: Intent?) {
-        if (i?.action == INDIRMELERI_AC) { ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER; return }
+        if (i?.action == INDIRMELERI_AC) { niyetleAcildi = true; ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER; return }
         // "AvukatOS'a ekle": başka uygulamadan paylaşılan PDF/resim dosyaları.
         if ((i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) && i.type?.startsWith("text/") != true) {
             @Suppress("DEPRECATION")
@@ -465,6 +467,7 @@ class MainActivity : FragmentActivity() {
             Intent.ACTION_PROCESS_TEXT -> i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.let { girdiyiAdreseCevir(it.take(500)) }
             else -> null
         }?.takeIf { it.isNotBlank() } ?: return
+        niyetleAcildi = true
         ui.panel = com.erkanoz.gezer.ui.Panel.YOK
         // Ana ekrandaki "uygulama" kısayolu: o sitenin açık sekmesi varsa ona dön (oturum korunur), yoksa aç; çubuksuz.
         if (i?.getBooleanExtra(UYGULAMA, false) == true) {
@@ -777,9 +780,36 @@ class MainActivity : FragmentActivity() {
     /** Gezer'in kendi açtığı ekran (dosya seçici, yazdırma, paylaşma): dönüşte gizli sekmeler kilitlenmez. */
     private var kilitAtla = false
 
+    private var sogukAcilis = false
+    private var niyetleAcildi = false
+
+    /**
+     * Açılışta başlangıç sayfası: uygulama kapatılıp açıldıysa ya da 30 dk'dan uzun arka planda kaldıysa
+     * odak boş başlangıç sayfasına geçer (zaten açık boş sekme varsa o kullanılır; yeni sekme yığılmaz).
+     * Bağlantıyla açılışta, yüzen pencereden dönüşte ve kısa uygulama değişimlerinde dokunulmaz.
+     */
+    override fun onResume() {
+        super.onResume()
+        val prefs = getSharedPreferences("gezer", MODE_PRIVATE)
+        val ayrilis = prefs.getLong("arkaPlanaGecis", 0L)
+        val uzunAra = ayrilis > 0 && System.currentTimeMillis() - ayrilis > 30 * 60_000L
+        val gerek = (sogukAcilis || uzunAra) && !niyetleAcildi && app.ayarlar.acilistaBaslangic && !pipModu
+        sogukAcilis = false; niyetleAcildi = false
+        if (ayrilis != 0L) prefs.edit().putLong("arkaPlanaGecis", 0L).apply()
+        if (!gerek) return
+        val su = sekmeler.odakta
+        if (su == null || su.baslangicSayfasi || su.videoSesli) return
+        ui.panel = com.erkanoz.gezer.ui.Panel.YOK
+        val bos = sekmeler.sekmeler.firstOrNull { it.baslangicSayfasi && !it.gizli }
+        if (bos != null) sekmeler.goster(bos) else sekmeler.yeni()
+    }
+
     override fun onStop() {
         super.onStop()
         if (kilitAtla) { kilitAtla = false; return }
+        // Yüzen pencerede video sürerken uygulama "ayrılmış" sayılmaz.
+        if (!isInPictureInPictureMode) getSharedPreferences("gezer", MODE_PRIVATE).edit()
+            .putLong("arkaPlanaGecis", System.currentTimeMillis()).apply()
         if (app.ayarlar.gizliKilit && sekmeler.gizliVar) gizliKilitli = true
     }
 

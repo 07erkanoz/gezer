@@ -40,20 +40,24 @@
     if (e.key === 'Enter' && e.target && e.target.type === 'password') yakala()
   }, true)
 
-  let bildirildi = false
-  const kontrol = () => {
-    if (bildirildi || !sifreler().length) return
-    bildirildi = true
+  // "Doldur" önerisi yalnız kullanıcı bir giriş alanına (şifre ya da onun kullanıcı adı alanı)
+  // dokununca istenir; sayfada şifre alanı var diye her açılışta çıkmaz. Alan doluysa sorulmaz.
+  const girisAlani = (e) => {
+    if (!e || e.tagName !== 'INPUT') return false
+    if ((e.getAttribute('type') || '').toLowerCase() === 'password') return true
+    return sifreler().some((s) => kullaniciAlani(s) === e)
+  }
+  let sonIstek = 0
+  document.addEventListener('focusin', (olay) => {
+    const e = olay.target
+    if (!girisAlani(e)) return
+    const s = sifreler()[0]
+    if (!s || s.value) return
+    const simdi = Date.now()
+    if (simdi - sonIstek < 800) return
+    sonIstek = simdi
     kopru.postMessage(JSON.stringify({ t: 'form' }))
-  }
-  const baslat = () => {
-    kontrol()
-    let zaman = 0
-    new MutationObserver(() => { clearTimeout(zaman); zaman = setTimeout(kontrol, 400) })
-      .observe(document.documentElement, { childList: true, subtree: true })
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', baslat, { once: true })
-  else baslat()
+  }, true)
 
   const yaz = (alan, deger) => {
     const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')

@@ -128,6 +128,12 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun sekmeUyutSec(b: Boolean) { sekmeUyut = b; t.edit().putBoolean("sekmeUyut", b).apply() }
 
+    /** Açılışta başlangıç sayfası: uygulama kapatılıp açılınca ya da 30 dk'dan uzun ara verilince
+     *  boş başlangıç sayfası gelir (sekmeler yerinde, "Kaldığın yerden"de). Kapalıysa hep kaldığı yerden. */
+    var acilistaBaslangic by mutableStateOf(t.getBoolean("acilistaBaslangic", true))
+        private set
+    fun acilistaBaslangicSec(b: Boolean) { acilistaBaslangic = b; t.edit().putBoolean("acilistaBaslangic", b).apply() }
+
     /** Yüzen indirme simgesi: indirme sürerken sayfanın üstünde ilerlemeyi gösterir. */
     var indirmeSimgesi by mutableStateOf(t.getBoolean("indirmeSimgesi", true))
         private set
