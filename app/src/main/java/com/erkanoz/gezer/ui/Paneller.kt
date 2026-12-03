@@ -258,7 +258,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         Text("Adres çubuğu", color = Renk.Yazi, fontSize = 15.sp)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel2).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(false to "Altta", true to "Üstte").forEach { (ust, ad) ->
+            listOf(true to "Üstte · Chrome gibi", false to "Altta · ince şerit").forEach { (ust, ad) ->
                 val secili = a.cubukUstte == ust
                 Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(10.dp))
                     .background(if (secili) Renk.Yazi else Color.Transparent).clickable { a.cubukUstteSec(ust) },

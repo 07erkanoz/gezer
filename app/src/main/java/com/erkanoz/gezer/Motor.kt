@@ -174,6 +174,15 @@ class Motor(
                     }
                 }
             }
+            // Üst çubuk kipinde sayfa çubukla birlikte kayar. Görünüm bir kare geriden yerleşir:
+            // dokunuşu sayfanın OLMASI gereken yerine göre ver ki içerik parmağı birebir izlesin
+            // (çubuk çekilirken sayfa kaymaz, çubukla birlikte yukarı çıkar; Chrome gibi).
+            sekmeler.bul(wv)?.let { s ->
+                if (s.kaymaUst > 0) {
+                    val hedef = if (s.kaymaSabit) s.kaymaUst else Math.round(s.kaymaUst * (1f - s.cubukK))
+                    if (hedef != s.sayfaKaymasi) olay.offsetLocation(0f, (s.sayfaKaymasi - hedef).toFloat())
+                }
+            }
             false
         }
         wv.setOnLongClickListener { uzunBasma(wv) }

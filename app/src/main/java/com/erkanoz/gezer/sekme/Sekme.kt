@@ -42,6 +42,12 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
 
     /** Aşağı çekip yenileme: 0 (yok) … 1 (bırakınca yenilenir). */
     var cekis by androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Adres çubuğunun hâli (sekmeye özgü): 0 = görünür, 1 = kaydırılıp çekildi. */
+    var cubukK by androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Üst çubuk kipinde sayfanın en son yerleştirildiği kayma (px) ve çubuk payı (px). */
+    var sayfaKaymasi = 0
+    var kaymaUst = 0
+    var kaymaSabit = false
     /** Bu dokunuşta sayfa en üstten taştı mı (yalnız o zaman çekiş yenilemeye sayılır). */
     var usttenTasti = false
     /** Başka uygulamadan açıldı: geçmişi bitince geri tuşu sekmeyi kapatıp o uygulamaya döner. */

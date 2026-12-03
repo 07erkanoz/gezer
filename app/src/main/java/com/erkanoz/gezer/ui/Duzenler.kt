@@ -295,10 +295,7 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
     val sag = if (genis) y.yan else null
     if (sag == null) {
         val s = if (genis) sol else (y.odakta ?: sol)
-        Box(Modifier.fillMaxSize()) {
-            SayfaAlani(e, s, Modifier.fillMaxSize())
-            Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
-        }
+        Bolme(e, s, Modifier.fillMaxSize(), seritBurada = true, gosterSerit)
         return
     }
     // Geçici büyütme: bir bölme tam ekran, öbürü kenarda tutamak olarak bekler (dokun: geri dön).
@@ -348,7 +345,7 @@ private fun Sayfalar(e: MainActivity, genis: Boolean, gosterSerit: Boolean) {
 @Composable
 private fun Bolme(e: MainActivity, s: Sekme, modifier: Modifier, seritBurada: Boolean, gosterSerit: Boolean) {
     Box(
-        modifier.pointerInput(s.id) {
+        modifier.clipToBounds().pointerInput(s.id) {
             awaitPointerEventScope {
                 while (true) {
                     val olay = awaitPointerEvent(PointerEventPass.Initial)
@@ -357,105 +354,104 @@ private fun Bolme(e: MainActivity, s: Sekme, modifier: Modifier, seritBurada: Bo
             }
         },
     ) {
-        SayfaAlani(e, s, Modifier.fillMaxSize())
-        if (seritBurada) Serit(e, gosterSerit, Modifier.align(if (e.app.ayarlar.cubukUstte) Alignment.TopCenter else Alignment.BottomCenter))
+        val ustte = e.app.ayarlar.cubukUstte
+        // Her bölmenin kendi çubuğu var; odaktaki tam, öbürü sade (dokununca odak oraya geçer).
+        val sabit = s.baslangicSayfasi || (seritBurada && e.ui.adresOdakli)
+        SayfaAlani(e, s, Modifier.fillMaxSize().cubukPayi(s, ustte, gosterSerit, sabit))
+        Serit(e, s, gosterSerit, odakli = seritBurada, sabit = sabit,
+            modifier = Modifier.align(if (ustte) Alignment.TopCenter else Alignment.BottomCenter))
     }
+}
+
+/** Çubuk yükseklikleri: A (üstte, Chrome gibi) ve C (altta ince şerit, Opera gibi). */
+private val UST_CUBUK = 56.dp
+private val ALT_CUBUK = 52.dp
+
+/**
+ * Sayfa çubuğun ALTINA yerleşir, üstüne binmez (sitenin kendi menüsü örtülmez):
+ * - Çubuk yerindeyken sayfa çubuğun bıraktığı alana sığar (altta sabit öğeler de görünür).
+ * - Çubuk çekilirken sayfa tam boya geçer; üst kipte çubukla birlikte yukarı kayar.
+ * Değer yalnız yerleşim aşamasında okunur: kaydırırken yeniden oluşturma yok.
+ */
+private fun Modifier.cubukPayi(s: Sekme, ustte: Boolean, aktif: Boolean, sabit: Boolean): Modifier = layout { olc, kisit ->
+    val pay = if (aktif) (if (ustte) UST_CUBUK else ALT_CUBUK).roundToPx() else 0
+    val kk = if (pay == 0 || sabit) 0f else s.cubukK
+    val h = kisit.maxHeight
+    val ic = if (pay > 0 && kk == 0f) (h - pay).coerceAtLeast(0) else h
+    val p = olc.measure(kisit.copy(minHeight = ic, maxHeight = ic))
+    val y = if (ustte) Math.round(pay * (1f - kk)) else 0
+    s.sayfaKaymasi = y; s.kaymaUst = if (ustte) pay else 0; s.kaymaSabit = sabit
+    layout(kisit.maxWidth, h) { p.place(0, y) }
 }
 
 
 
 /**
- * Yüzen şerit — TEK yüzey (Chrome'un kaydırmaya bağlı çubukları + Safari'nin küçük hâli):
- * `e.cubukK` 0 → tam çubuk (geri · adres · sekmeler · menü), 1 → küçük hap (simge + alan adı).
- * Kaydırırken yüzey parmakla birlikte daralır/genişler; içerikler kendi boylarında kalır, yüzey
- * onları kırpar (sıkışma, iki parçanın yer değiştirmesi yok). Değer yalnız yerleşim ve çizim
- * aşamasında okunur: her karede yeniden oluşturma olmaz.
+ * Adres çubuğu — kenara yapışık, tam genişlik, opak nötr yüzey (sayfa rengini almaz):
+ * A: üstte (Chrome gibi), C: altta ince şerit (Opera gibi). Kaydırınca `s.cubukK` ile parmağı
+ * izleyerek kenardan dışarı çekilir; değer yalnız çizim aşamasında okunur.
+ * Odakta olmayan bölmenin çubuğu sade: yalnız site simgesi ve adı.
  */
 @Composable
-private fun Serit(e: MainActivity, goster: Boolean, modifier: Modifier) {
-    val s = e.sekmeler.odakta
+private fun Serit(e: MainActivity, s: Sekme, goster: Boolean, odakli: Boolean, sabit: Boolean, modifier: Modifier) {
     val a = e.app.ayarlar
-    // Yüzey nötr: yeni sekmede duvar kâğıdına (koyu/açık), sayfalarda temaya uyar. Sayfa rengini almaz.
     val koyu = when {
-        s?.gizli == true -> true
-        s?.baslangicSayfasi == true && a.duvarVar -> a.duvarKoyu
+        s.gizli -> true
+        s.baslangicSayfasi && a.duvarVar -> a.duvarKoyu
         else -> LocalPalet.current.koyu
     }
-    // Yeni sekmede ve adres yazılırken hep tam çubuk.
-    val sabitTam = s == null || s.baslangicSayfasi || e.ui.adresOdakli
     val ustte = a.cubukUstte
+    val boy = if (ustte) UST_CUBUK else ALT_CUBUK
     AnimatedVisibility(
         visible = goster,
         modifier = modifier,
-        enter = slideInVertically { if (ustte) -it else it } + fadeIn(),
-        exit = slideOutVertically { if (ustte) -it else it } + fadeOut(),
+        enter = slideInVertically { if (ustte) -it else it },
+        exit = slideOutVertically { if (ustte) -it else it },
     ) {
         CompositionLocalProvider(LocalPalet provides if (koyu) CamKoyuPalet else CamAcikPalet) {
-            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val tam = minOf(maxWidth - 24.dp, 600.dp)
-                val hap = 210.dp
-                val k = { if (sabitTam) 0f else e.cubukK }
-                // Dokunma: hangi içerik etkin (yalnız 0.5 eşiğini geçince yeniden oluşturulur).
-                val kucuk by remember(sabitTam) { derivedStateOf { !sabitTam && e.cubukK >= 0.5f } }
-                val sekil = RoundedCornerShape(50)
-                val yuzey = if (koyu) Color(0xFF1E1E22).copy(alpha = 0.96f) else Color(0xFFF8F8FA).copy(alpha = 0.96f)
-                val kenar = if (koyu) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
-                Box(
-                    Modifier
-                        .layout { olc, kisit ->
-                            val kk = k()
-                            val g = androidx.compose.ui.unit.lerp(tam, hap, kk).roundToPx()
-                            val y = androidx.compose.ui.unit.lerp(56.dp, 40.dp, kk).roundToPx()
-                            val p = olc.measure(androidx.compose.ui.unit.Constraints.fixed(g, y))
-                            val bosluk = 10.dp.roundToPx()
-                            val kayma = (kk * 8.dp.toPx()).toInt()
-                            layout(kisit.maxWidth, 56.dp.roundToPx() + bosluk * 2) {
-                                val dikey = if (ustte) bosluk - kayma else 56.dp.roundToPx() + bosluk - y + kayma
-                                p.place((kisit.maxWidth - g) / 2, dikey)
-                            }
-                        }
-                        .shadow(6.dp, sekil, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.28f))
-                        .clip(sekil).background(yuzey).border(1.dp, kenar, sekil),
-                    contentAlignment = Alignment.Center,
+            val yuzey = if (koyu) Color(0xFF202124) else Color(0xFFF6F6F8)
+            val cizgi = if (koyu) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+            val alan = if (koyu) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+            Box(
+                Modifier.fillMaxWidth().height(boy)
+                    .graphicsLayer {
+                        val kk = if (sabit) 0f else s.cubukK
+                        translationY = (if (ustte) -size.height else size.height) * kk
+                        alpha = if (odakli) 1f else 0.92f
+                    }
+                    .background(yuzey),
+            ) {
+                // İnce ayırıcı: sayfaya bakan kenarda.
+                Box(Modifier.align(if (ustte) Alignment.BottomStart else Alignment.TopStart).fillMaxWidth().height(1.dp).background(cizgi))
+                if (odakli) Row(
+                    Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Tam içerik: tam genişlikte ölçülür, yüzey daraldıkça kırpılır ve solar.
-                    Row(
-                        Modifier.requiredWidth(tam).requiredHeight(56.dp)
-                            .graphicsLayer { alpha = (1f - k() * 2f).coerceIn(0f, 1f) }
-                            .then(if (kucuk) Modifier.pointerInput(Unit) {} else Modifier)
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        GeriDugmesi(e, boyut = 44.dp)
-                        AdresCubugu(e, s, Modifier.weight(1f), yukseklik = 40.dp, etiket = if (s?.gizli == true) "Gizli" else null,
-                            zemin = if (koyu) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f))
-                        SekmeSayaciKucuk(e, boyut = 44.dp)
-                        MenuDugmesi(e, e.ui, boyut = 44.dp)
+                    GeriDugmesi(e, boyut = 44.dp)
+                    AdresCubugu(e, s, Modifier.weight(1f), yukseklik = if (ustte) 40.dp else 36.dp,
+                        etiket = if (s.gizli) "Gizli" else null, zemin = alan)
+                    SekmeSayaciKucuk(e, boyut = 44.dp)
+                    MenuDugmesi(e, e.ui, boyut = 44.dp)
+                } else Row(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp).clip(RoundedCornerShape(50)).background(alan)
+                        .padding(horizontal = 14.dp)
+                        .semantics { contentDescription = "${s.alan}: dokun, bu bölmeye geç" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val ikon = if (s.gizli) null else e.app.ikonlar.ikon(s.adres)
+                    when {
+                        s.gizli -> Icon(Icons.Filled.VisibilityOff, null, tint = Renk.Soluk, modifier = Modifier.size(14.dp))
+                        ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)))
+                        s.adres.startsWith("https://") -> Icon(Icons.Filled.Lock, null, tint = Renk.Soluk, modifier = Modifier.size(13.dp))
                     }
-                    // Küçük içerik: simge + alan adı; dokununca tam çubuk.
-                    if (s != null && !sabitTam) Row(
-                        Modifier.requiredWidth(hap).requiredHeight(40.dp)
-                            .graphicsLayer { alpha = ((k() - 0.5f) * 2f).coerceIn(0f, 1f) }
-                            .then(if (kucuk) Modifier.clickable { e.cubukGizli = false }
-                                .semantics { contentDescription = "${s.alan}: dokun, adres çubuğunu aç" } else Modifier)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    ) {
-                        val ikon = if (s.gizli) null else e.app.ikonlar.ikon(s.adres)
-                        when {
-                            s.gizli -> Icon(Icons.Filled.VisibilityOff, null, tint = Renk.Yazi, modifier = Modifier.size(14.dp))
-                            ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)))
-                            s.adres.startsWith("https://") -> Icon(Icons.Filled.Lock, null, tint = Renk.Soluk, modifier = Modifier.size(13.dp))
-                        }
-                        Text(s.alan.ifBlank { gorunenAdres(s.adres) }, color = Renk.Yazi, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    // Yükleme çizgisi: yüzeyin alt kenarında, yüzeyle birlikte kırpılır.
-                    val ilerleme = s?.ilerleme ?: 100
-                    if (s != null && !s.baslangicSayfasi && ilerleme < 100) Box(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth(ilerleme / 100f).height(2.dp).background(Renk.Ilerleme))
+                    Text(if (s.baslangicSayfasi) "Yeni sekme" else s.alan.ifBlank { gorunenAdres(s.adres) }, color = Renk.Soluk,
+                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                // Yükleme çizgisi: sayfaya bakan kenarda.
+                val ilerleme = s.ilerleme
+                if (!s.baslangicSayfasi && ilerleme < 100) Box(
+                    Modifier.align(if (ustte) Alignment.BottomStart else Alignment.TopStart).fillMaxWidth(ilerleme / 100f).height(2.dp).background(Renk.Ilerleme))
             }
         }
     }

@@ -71,26 +71,28 @@ class MainActivity : FragmentActivity() {
     var genisEkran = false
 
     /**
-     * Yüzen çubuğun hâli: 0 = tam çubuk, 1 = küçük hap. Ara değerler parmağı 1:1 izler
-     * (Chrome'un kaydırmaya bağlı çubukları gibi); parmak kalkınca 0 ya da 1'e oturur.
-     * Çizim bu değeri yalnız yerleşim/çizim aşamasında okur: her karede yeniden oluşturma yok.
+     * Odaktaki sekmenin çubuk hâli: 0 = çubuk görünür, 1 = kaydırılıp çekildi. Ara değerler
+     * parmağı izler (Chrome'un kaydırmaya bağlı çubukları gibi); parmak kalkınca 0 ya da 1'e oturur.
+     * Her sekme kendi hâlini tutar (yan yana bölmeler birbirini oynatmaz).
      */
-    var cubukK by androidx.compose.runtime.mutableFloatStateOf(0f)
-        private set
+    var cubukK: Float
+        get() = if (::sekmeler.isInitialized) sekmeler.odakta?.cubukK ?: 0f else 0f
+        private set(v) { if (::sekmeler.isInitialized) sekmeler.odakta?.cubukK = v }
     private var yerlesme: kotlinx.coroutines.Job? = null
 
-    /** Uç nokta: küçük hapta mı (eski adıyla "gizli"). Yazınca yumuşakça oraya oturur. */
+    /** Uç nokta: çubuk çekilmiş mi. Yazınca yumuşakça oraya oturur. */
     var cubukGizli: Boolean
         get() = cubukK >= 0.5f
         set(v) = yerles(if (v) 1f else 0f)
 
     private fun yerles(hedef: Float) {
         yerlesme?.cancel()
-        if (cubukK == hedef) return
+        val s = if (::sekmeler.isInitialized) sekmeler.odakta else null
+        if (s == null || s.cubukK == hedef) return
         // Compose animasyonu kare saati (MonotonicFrameClock) ister: AndroidUiDispatcher.Main onu sağlar.
         yerlesme = lifecycleScope.launch(androidx.compose.ui.platform.AndroidUiDispatcher.Main) {
-            androidx.compose.animation.core.animate(cubukK, hedef,
-                animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { v, _ -> cubukK = v }
+            androidx.compose.animation.core.animate(s.cubukK, hedef,
+                animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { v, _ -> s.cubukK = v }
         }
     }
 
@@ -144,24 +146,31 @@ class MainActivity : FragmentActivity() {
      * oynatırız; parmak kalkınca TEK karar verilir. Parmaktan sonra süren kayma (fırlatma
      * ataleti) çubuğa dokunmaz.
      */
+    /** Hız ölçere ekran koordinatıyla ekle (üst çubuk kipinde sayfa parmakla birlikte kayar). */
+    private fun hamEkle(olay: android.view.MotionEvent) {
+        val k = android.view.MotionEvent.obtain(olay)
+        k.setLocation(olay.rawX, olay.rawY)
+        hizIzi.addMovement(k); k.recycle()
+    }
+
     fun cubukDokunus(olay: android.view.MotionEvent, wv: android.webkit.WebView) {
         when (olay.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 yerlesme?.cancel()
                 hareketVar = true; dikey = null
-                basX = olay.x; basYk = olay.y; sonParmakY = olay.y; sonParmakFark = 0f
+                basX = olay.rawX; basYk = olay.rawY; sonParmakY = olay.rawY; sonParmakFark = 0f
                 tabanUc = if (cubukK >= 0.5f) 1f else 0f
                 gozlenen = 0f; tersBirikim = 0f; iceridenKaydi = false
-                hizIzi.clear(); hizIzi.addMovement(olay)
+                hizIzi.clear(); hamEkle(olay)
             }
             android.view.MotionEvent.ACTION_POINTER_DOWN -> { if (hareketVar) { hareketVar = false; yerles(tabanUc) } }
             android.view.MotionEvent.ACTION_MOVE -> {
                 if (!hareketVar) return
-                hizIzi.addMovement(olay)
-                sonParmakFark = olay.y - sonParmakY
-                sonParmakY = olay.y
+                hamEkle(olay)
+                sonParmakFark = olay.rawY - sonParmakY
+                sonParmakY = olay.rawY
                 if (dikey == null) {
-                    val dx = kotlin.math.abs(olay.x - basX); val dy = kotlin.math.abs(olay.y - basYk)
+                    val dx = kotlin.math.abs(olay.rawX - basX); val dy = kotlin.math.abs(olay.rawY - basYk)
                     val esik = maxOf(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat(), dp(12f))
                     if (dx > esik || dy > esik) dikey = dy >= 1.5f * dx
                 }
@@ -169,7 +178,7 @@ class MainActivity : FragmentActivity() {
             android.view.MotionEvent.ACTION_UP -> {
                 if (!hareketVar) return
                 hareketVar = false
-                hizIzi.addMovement(olay); hizIzi.computeCurrentVelocity(1000)
+                hamEkle(olay); hizIzi.computeCurrentVelocity(1000)
                 val hiz = hizIzi.yVelocity // parmak yukarı: negatif (içerik aşağı kayar → çubuk küçülür)
                 val kokKaydirilabilir = wv.canScrollVertically(1) || wv.canScrollVertically(-1)
                 val hedef = when {
@@ -205,8 +214,8 @@ class MainActivity : FragmentActivity() {
             if (tersBirikim < dp(12f)) return
         }
         gozlenen += d
-        // Asimetrik: küçülmek kolay (48 dp), açılmak bilinçli (160 dp). Okurken ufak geri
-        // kaydırmalar çubuğu açmaz; yalnız hap biraz büyüyüp geri oturur.
+        // Asimetrik: çekilmek kolay (48 dp), açılmak bilinçli (160 dp). Okurken ufak geri
+        // kaydırmalar çubuğu açmaz; yalnız biraz görünüp geri çekilir.
         cubukK = (cubukK + d / (if (d > 0) dp(48f) else dp(160f))).coerceIn(0f, 1f)
     }
 
