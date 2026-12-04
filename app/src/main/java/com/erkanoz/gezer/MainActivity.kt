@@ -286,6 +286,8 @@ class MainActivity : FragmentActivity() {
 
     /** Arayüz durumu (açık panel, sürüklenen sekme). Etkinlik ömrü boyunca tek. */
     val ui = com.erkanoz.gezer.ui.ArayuzDurumu()
+    /** Katmanların cam (mica) zemini için sayfanın bulanık anlık görüntüsü. */
+    val cam = com.erkanoz.gezer.ui.CamArka(this)
 
     /** GitHub'dan sürüm denetimi ve kurulum. */
     val guncelleyici get() = app.guncelleyici
@@ -438,7 +440,9 @@ class MainActivity : FragmentActivity() {
         setContent {
             val koyu = com.erkanoz.gezer.ui.koyuTemaMi(app.ayarlar)
             androidx.compose.runtime.SideEffect { temaUygula(koyu) }
-            GezerTema(koyu) { TarayiciEkrani(this) }
+            GezerTema(koyu) {
+                androidx.compose.runtime.CompositionLocalProvider(com.erkanoz.gezer.ui.LocalCam provides cam) { TarayiciEkrani(this) }
+            }
         }
     }
 

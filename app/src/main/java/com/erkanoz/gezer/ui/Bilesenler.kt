@@ -502,8 +502,7 @@ private fun OneriListesi(liste: List<OneriSatiri>, sec: (OneriSatiri) -> Unit, d
             Column(
                 Modifier.widthIn(min = 300.dp, max = 560.dp)
                     .heightIn(max = with(yogunluk) { if (alan == Int.MAX_VALUE) 2000.dp else alan.toDp() })
-                    .clip(RoundedCornerShape(18.dp)).background(Renk.Panel)
-                    .border(1.dp, Renk.Cizgi, RoundedCornerShape(18.dp))
+                    .cam(RoundedCornerShape(18.dp), Renk.Panel)
                     .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 6.dp),
             ) {
                 liste.forEach { o ->
@@ -835,7 +834,7 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
         // Çubuk cam/koyu takımdayken (duvar kâğıdı, gizli sekme) menü zemini de ona uysun:
         // yoksa açık tema zemininde beyaz yazı kalır, menü boş görünür.
         GezerTema(LocalPalet.current.koyu) {
-        DropdownMenu(expanded = acik, onDismissRequest = { acik = false }, shape = RoundedCornerShape(20.dp)) {
+        CamMenu(expanded = acik, onDismissRequest = { acik = false }, shape = RoundedCornerShape(20.dp)) {
             fun kapat(eylem: () -> Unit): () -> Unit = { acik = false; eylem() }
             @Composable
             fun satir(icerik: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =

@@ -520,8 +520,8 @@ class Motor(
             }
             vurgulariUygula(view, url)
             durumuGuncelle(view, s)
-            // Sekme ızgarası ve "kaldığın yerden" için önizleme (sayfa ekrandayken).
-            view.postDelayed({ if (view.isAttachedToWindow && !s.gizli && s.hata == null) sekmeler.onizlemeAl(s) }, 900)
+            // Önizleme burada alınmaz (sayfa açılır açılmaz ana iş parçacığında tüm görünümü çizmek
+            // ilk kaydırmayı takılttırır); sekmeden ayrılırken, uyutulurken ve sekmeler açılırken alınır.
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

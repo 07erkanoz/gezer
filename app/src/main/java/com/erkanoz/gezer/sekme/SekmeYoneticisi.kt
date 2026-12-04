@@ -35,10 +35,23 @@ data class SekmeCifti(
 
 class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     val sekmeler = mutableStateListOf<Sekme>()
-    var etkinId by mutableLongStateOf(-1L)
-        private set
-    var yanId by mutableStateOf<Long?>(null)
-        private set
+    private var _etkinId by mutableLongStateOf(-1L)
+    private var _yanId by mutableStateOf<Long?>(null)
+    // Ekrandan çıkan sekmenin önizlemesi, HANGİ yoldan çıkarsa çıksın (sekme değişimi, açılır
+    // pencere, bölme kapanması…) çıktığı anda alınır: WebView henüz yerinde ve çizilebilir.
+    var etkinId: Long
+        get() = _etkinId
+        private set(v) { val eski = _etkinId; if (v != eski) { cikanOnizleme(eski, v); _etkinId = v } }
+    var yanId: Long?
+        get() = _yanId
+        private set(v) { val eski = _yanId; if (v != eski) { if (eski != null) cikanOnizleme(eski, v); _yanId = v } }
+    private var sonOnizleme = -1L to 0L
+
+    private fun cikanOnizleme(eski: Long, yeni: Long?) {
+        if (eski == yeni || eski == _etkinId && eski == _yanId) return
+        val s = sekmeler.firstOrNull { it.id == eski } ?: return
+        if (s.webView?.isAttachedToWindow == true) onizlemeAl(s)
+    }
     var odakYan by mutableStateOf(false)
     var bolmeOrani by mutableFloatStateOf(0.5f)
 
@@ -430,6 +443,10 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     fun onizlemeAl(s: Sekme?) {
         val wv = s?.webView ?: return
         if (wv.width <= 0 || wv.height <= 0) return
+        // Aynı sekme art arda (ör. hem açık çağrı hem ekrandan çıkış) iki kez çizilmesin.
+        val simdi = android.os.SystemClock.uptimeMillis()
+        if (sonOnizleme.first == s.id && simdi - sonOnizleme.second < 400) return
+        sonOnizleme = s.id to simdi
         runCatching {
             val olcek = 0.35f
             val bmp = Bitmap.createBitmap((wv.width * olcek).toInt().coerceAtLeast(1),

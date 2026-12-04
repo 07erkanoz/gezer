@@ -125,14 +125,14 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
         val sekil = if (genis) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         Column(
             Modifier.then(if (genis) Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(0.92f) else Modifier.fillMaxWidth().fillMaxHeight(0.94f))
-                .shadow(24.dp, sekil).clip(sekil).background(Renk.Murekkep.copy(alpha = 0.94f))
+                .shadow(24.dp, sekil).cam(sekil, Renk.Murekkep, kenar = genis)
                 // Yaprağın içine dokunmak kapatmasın.
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
         ) {
             if (!genis) Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(width = 40.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Renk.Cizgi))
             }
-            when (ui.panel) {
+            CamIcerik { when (ui.panel) {
                 Panel.GORUNUM -> GorunumPaneli(e, ui)
                 Panel.INDIRMELER -> IndirmelerPaneli(e, ui)
                 Panel.KASA -> KasaPaneli(e, ui)
@@ -140,7 +140,7 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
                 Panel.GECMIS -> GecmisPaneli(e, ui)
                 Panel.KOLEKSIYONLAR -> KoleksiyonlarPaneli(e, ui)
                 Panel.YOK, Panel.SEKMELER -> Unit
-            }
+            } }
         }
         }
     }
@@ -305,7 +305,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         yedekKipi?.let { olustur -> YedekParolasi(olustur, kapat = { yedekKipi = null }) { p -> if (olustur) e.yedekOlustur(p) else e.yedektenYukle(p) } }
         Text("Gizlilik", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         AnahtarSatiri("Reklam ve izleyici engelleyici",
-            "${e.app.engelleyici.sayi} reklam ağı ve izleyici. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
+            "${java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag("tr")).format(e.app.engelleyici.sayi)} reklam ve izleyici alanı. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
         AnahtarSatiri("Gizli sekmeleri kilitle",
             "Uygulamadan çıkıp dönünce gizli sekmeler parmak izi ya da ekran kilidiyle açılır.", a.gizliKilit) { a.gizliKilitSec(it) }
         VarsayilanSatiri(e)
@@ -922,7 +922,7 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                                     onClick = { e.sekmeler.ac(sekme, im.adres) },
                                     onLongClick = { menu = true },
                                     ikon = e.app.ikonlar.ikon(im.adres))
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     DropdownMenuItem(text = { Text("Yeni sekmede aç") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
                                         onClick = { menu = false; e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
                                     DropdownMenuItem(text = { Text("Düzenle") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },

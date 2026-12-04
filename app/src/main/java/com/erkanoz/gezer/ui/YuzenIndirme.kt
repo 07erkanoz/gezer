@@ -176,7 +176,7 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
                     Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(Renk.Ilerleme),
                     contentAlignment = Alignment.Center,
                 ) { Text("${aktifler.size}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                DropdownMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
+                CamMenu(expanded = menuAcik, onDismissRequest = { menuAcik = false }) {
                     DropdownMenuItem(text = { Text("İndirmeleri aç") }, onClick = { menuAcik = false; ui.panel = Panel.INDIRMELER })
                     if (suren.isNotEmpty()) DropdownMenuItem(text = { Text("Tümünü duraklat") },
                         onClick = { menuAcik = false; suren.forEach { y.duraklat(it) } })

@@ -89,7 +89,7 @@ fun SekmeSecici(e: MainActivity, yanYana: Boolean, altta: Boolean, kokGenislik: 
                 .width(genislik).heightIn(max = maxHeight * 0.78f)
                 // Sürüklerken liste görünmez olur ama hareket sürsün diye ağaçta kalır.
                 .graphicsLayer { alpha = if (surukleniyor) 0f else 1f }
-                .shadow(14.dp, sekil).clip(sekil).background(Renk.Panel).border(1.dp, Renk.Cizgi, sekil),
+                .shadow(14.dp, sekil).cam(sekil, Renk.Panel),
         ) {
             Row(Modifier.fillMaxWidth().height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Sekmeler", color = Renk.Yazi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -156,7 +156,7 @@ private fun GrupBasligi(e: MainActivity, g: String, sayi: Int, kapali: Boolean) 
 @Composable
 private fun GrupMenusu(e: MainActivity, s: Sekme, acik: Boolean, kapat: () -> Unit, yeniGrup: () -> Unit) {
     val y = e.sekmeler
-    androidx.compose.material3.DropdownMenu(expanded = acik, onDismissRequest = kapat) {
+    CamMenu(expanded = acik, onDismissRequest = kapat) {
         Text("Gruba al", color = Renk.Soluk, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         y.gruplar.filter { it != s.grup }.forEach { g ->
             androidx.compose.material3.DropdownMenuItem(text = { Text(g) }, onClick = { y.grubaAl(s, g); kapat() })

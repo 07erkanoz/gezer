@@ -1,0 +1,4 @@
+# Gezer'in kendi kodu: hepsi açılışta ve ilk kullanımda önceden derlensin (yorumlama/JIT takılması olmasın).
+# Kütüphanelerin (Compose vb.) profilleri kendi paketleriyle gelir; profileinstaller kurulumdan sonra derler.
+HSPLcom/erkanoz/gezer/**;->**(**)**
+Lcom/erkanoz/gezer/**;

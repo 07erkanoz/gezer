@@ -3,30 +3,71 @@ package com.erkanoz.gezer.engel
 import android.content.Context
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Reklam ve izleyici engelleyici: alan adı listesi (assets/engel.txt).
+ * Reklam ve izleyici engelleyici: alan adı listeleri (assets/engel.txt — Gezer'in kendi
+ * listesi — ve assets/engel-genis.txt — HaGeZi Multi LIGHT, ~88 bin alan).
  * Bir istek, alan adı ya da üst alanlarından biri listedeyse ve SAYFANIN
  * KENDİ SİTESİNE ait değilse boş yanıtla kesilir. Sayfa daha az indirir,
  * daha hızlı açılır. Liste uygulamayla gelir; internetten bir şey indirilmez.
+ *
+ * Bellek: alan adları metin olarak değil, 64 bit özetleri sıralı bir dizide tutulur
+ * (~700 KB; HashSet<String> ~9 MB tutardı). Arama ikili aramayla, nesne üretmeden.
+ * Liste arka planda yüklenir; yüklenmeden gelen istek (zaten arka plan iş parçacığında)
+ * kısa bir süre bekler.
  */
 class Engelleyici(ctx: Context) {
-    private val alanlar: Set<String> = runCatching {
-        ctx.assets.open("engel.txt").bufferedReader().useLines { satirlar ->
-            satirlar.map { it.trim().lowercase() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toHashSet()
-        }
-    }.getOrDefault(emptySet())
+    @Volatile private var ozetler = LongArray(0)
+    private val hazir = CountDownLatch(1)
 
-    val sayi: Int get() = alanlar.size
+    /** Listedeki alan adı sayısı (yüklenmediyse 0). */
+    @Volatile var sayi: Int = 0
+        private set
 
-    /** `host` ya da üst alanlarından biri listede mi. */
+    init {
+        val uyg = ctx.applicationContext
+        Thread({
+            runCatching {
+                var dizi = LongArray(100_000)
+                var n = 0
+                for (dosya in listOf("engel.txt", "engel-genis.txt")) {
+                    runCatching {
+                        uyg.assets.open(dosya).bufferedReader().useLines { satirlar ->
+                            for (ham in satirlar) {
+                                val a = ham.trim()
+                                if (a.isEmpty() || a[0] == '#') continue
+                                if (n == dizi.size) dizi = dizi.copyOf(n * 2)
+                                dizi[n++] = ozet(a.lowercase(), 0)
+                            }
+                        }
+                    }
+                }
+                dizi = dizi.copyOf(n)
+                dizi.sort()
+                // Tekrarları at (iki listede ortak olanlar).
+                var t = 0
+                for (i in 0 until n) if (t == 0 || dizi[t - 1] != dizi[i]) dizi[t++] = dizi[i]
+                ozetler = if (t == n) dizi else dizi.copyOf(t)
+                sayi = t
+            }
+            hazir.countDown()
+        }, "GezerEngel").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
+    }
+
+    /** `host` ya da üst alanlarından biri listede mi. Ana iş parçacığından çağrılmamalı (ilk yüklemede bekler). */
     fun engelliMi(host: String): Boolean {
-        var h = host.lowercase().trimEnd('.')
+        if (hazir.count > 0L) hazir.await(3, TimeUnit.SECONDS)
+        val d = ozetler
+        if (d.isEmpty()) return false
+        val h = host.lowercase().trimEnd('.')
+        var bas = 0
         while (true) {
-            if (h in alanlar) return true
-            val nokta = h.indexOf('.')
+            if (d.binarySearch(ozet(h, bas)) >= 0) return true
+            val nokta = h.indexOf('.', bas)
             if (nokta < 0 || h.indexOf('.', nokta + 1) < 0) return false // en üst iki parçaya gelindi
-            h = h.substring(nokta + 1)
+            bas = nokta + 1
         }
     }
 
@@ -43,4 +84,16 @@ class Engelleyici(ctx: Context) {
 
     fun bosYanit() = WebResourceResponse("text/plain", "utf-8", 204, "Engellendi",
         mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(ByteArray(0)))
+
+    private companion object {
+        /** FNV-1a 64: `m`in `bas`tan sonuna kadarki kısmının özeti (alt dizi kopyalamadan). */
+        fun ozet(m: String, bas: Int): Long {
+            var h = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
+            for (i in bas until m.length) {
+                h = h xor m[i].code.toLong()
+                h *= 0x100000001b3L
+            }
+            return h
+        }
+    }
 }

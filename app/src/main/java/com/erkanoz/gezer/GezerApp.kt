@@ -18,4 +18,9 @@ class GezerApp : Application() {
     val guncelleyici by lazy { com.erkanoz.gezer.guncelleme.Guncelleyici(this) }
     val ikonlar by lazy { com.erkanoz.gezer.ikon.Ikonlar(this) }
     val engelleyici by lazy { com.erkanoz.gezer.engel.Engelleyici(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        engelleyici // listeyi arka planda yüklemeye başla: ilk sayfa beklemesin
+    }
 }

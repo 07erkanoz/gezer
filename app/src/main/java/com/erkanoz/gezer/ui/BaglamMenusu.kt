@@ -123,8 +123,7 @@ fun BaglamMenusu(e: MainActivity, ist: BaglamIstegi) {
                         transformOrigin = TransformOrigin(0.5f, if (ustteAcildi) 1f else 0f)
                     }
                     .shadow(18.dp, RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Renk.Panel)
+                    .cam(RoundedCornerShape(24.dp), Renk.Panel)
                     .clickable(interactionSource = null, indication = null) {},
             ) {
                 Onizleme(e, ist)

@@ -240,7 +240,7 @@ fun TarayiciEkrani(e: MainActivity) {
         val panelAcik = ui.panel != Panel.YOK && ui.panel != Panel.SEKMELER
         // Katmanlar AYRI PENCEREDE açılır: WebView'ler kökteki Compose katmanlarının
         // üstüne çizilebiliyor; ayrı pencere her zaman en üstte kalır.
-        if (ui.panel == Panel.SEKMELER || ui.suruklenen != null) UstKatman({ ui.panel = Panel.YOK; ui.suruklenen = null }) {
+        if (ui.panel == Panel.SEKMELER || ui.suruklenen != null) UstKatman({ ui.panel = Panel.YOK; ui.suruklenen = null }, bulanik = ui.suruklenen == null) {
             var g by remember { mutableIntStateOf(kokGenislik) }
             Box(Modifier.fillMaxSize().onSizeChanged { g = it.width }) {
                 // Şeridin bulunduğu bölmenin ortası (ekran genişliğinin oranı olarak).
@@ -295,21 +295,21 @@ fun UstKatman(kapat: () -> Unit, bulanik: Boolean = false, icerik: @Composable (
                     isAppearanceLightNavigationBars = !koyu
                 }
                 w.setDimAmount(0f)
-                // Panellerin arkasında sayfa buzlu cam gibi görünür (Android 12+, cihaz destekliyorsa).
-                if (bulanik && android.os.Build.VERSION.SDK_INT >= 31 && w.windowManager.isCrossWindowBlurEnabled) {
-                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    w.attributes = w.attributes.apply { blurBehindRadius = 48 }
-                }
                 w.setWindowAnimations(0)
                 w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
             }
         }
-        icerik()
+        // Arkada sayfa buzlu cam gibi görünür (uygulama içi; sistemin pencere bulanıklığına bağlı değil).
+        if (bulanik) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().camArkaPlan()) { icerik() } else icerik()
     }
 }
 
 fun sekmeleriAc(e: MainActivity): () -> Unit = {
-    e.sekmeler.onizlemeAl(e.sekmeler.odakta)
+    if (e.ui.panel != Panel.SEKMELER) {
+        // Ekrandaki sekmeler (bölünmüşse ikisi de) şimdiki halleriyle görünsün.
+        e.sekmeler.onizlemeAl(e.sekmeler.etkin)
+        e.sekmeler.yan?.let { e.sekmeler.onizlemeAl(it) }
+    }
     e.ui.panel = if (e.ui.panel == Panel.SEKMELER) Panel.YOK else Panel.SEKMELER
 }
 
@@ -577,7 +577,7 @@ private fun Ayirici(e: MainActivity, x: Dp, basla: () -> Unit, surukle: (Float) 
             contentAlignment = Alignment.Center) {
             Box(Modifier.width(4.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.7f)))
         }
-        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
             @Composable
             fun oge(metin: String, eylem: () -> Unit) =
                 androidx.compose.material3.DropdownMenuItem(text = { Text(metin) }, onClick = { menu = false; eylem() })
@@ -749,8 +749,8 @@ fun YerlesimPaneli(e: MainActivity, kapat: () -> Unit) {
         contentAlignment = Alignment.Center) {
         val sekil = RoundedCornerShape(28.dp)
         Column(
-            Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(20.dp).shadow(24.dp, sekil).clip(sekil)
-                .background(Renk.Murekkep.copy(alpha = 0.95f))
+            Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(20.dp).shadow(24.dp, sekil)
+                .cam(sekil, Renk.Murekkep)
                 .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -842,7 +842,7 @@ private fun UygulamaDugmesi(e: MainActivity, s: Sekme, modifier: Modifier) {
             .clickable { menu = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, "Uygulama menüsü", tint = Color.White, modifier = Modifier.size(20.dp))
         }
-        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
             androidx.compose.material3.DropdownMenuItem(text = { Text("Yenile") }, onClick = { menu = false; s.webView?.reload() })
             androidx.compose.material3.DropdownMenuItem(text = { Text("Paylaş") }, onClick = { menu = false; e.paylas(s.adres, s.gorunenBaslik) })
             androidx.compose.material3.DropdownMenuItem(text = { Text("Gezer'de aç") }, onClick = { menu = false; s.uygulama = false; e.cubukGizli = false })
@@ -914,7 +914,7 @@ fun CalismaAlanlari(e: MainActivity, kaydedilebilir: Boolean, kapat: () -> Unit,
                         Text("${com.erkanoz.gezer.sekme.alanAdi(c.sol)} · ${com.erkanoz.gezer.sekme.alanAdi(c.sag)}", color = Renk.Soluk,
                             fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Aç") }, onClick = { menu = false; y.ciftAc(c); kapat() })
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { menu = false; adlandirilan = c })
                         androidx.compose.material3.DropdownMenuItem(text = { Text("Sil") }, onClick = { menu = false; y.ciftSil(c); e.bildir("Silindi: ${c.ad}") })
