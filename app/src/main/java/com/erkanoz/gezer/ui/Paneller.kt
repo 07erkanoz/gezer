@@ -271,6 +271,14 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "Uygulamayı kapatıp açınca ya da 30 dakikadan uzun ara verince boş başlangıç sayfası gelir; açık sekmeler \"Kaldığın yerden\"de durur. Kısa süre başka uygulamaya geçip dönünce sayfan yerinde kalır.", a.acilistaBaslangic) {
             a.acilistaBaslangicSec(it)
         }
+        AnahtarSatiri("Arama önerileri",
+            "Adres çubuğuna yazarken Google'ın arama önerileri de çıkar; bunun için yazdığın Google'a gönderilir. Gizli sekmede hiç gönderilmez. Kapalıysa yalnız geçmiş ve yer imlerinden öneri gelir.", a.aramaOnerileri) {
+            a.aramaOnerileriSec(it)
+        }
+        AnahtarSatiri("Bağlantıları uygulamada aç",
+            "Play Store, YouTube, Haritalar gibi bir uygulamanın bağlantısına dokununca o uygulama açılır. Kapalıysa her şey Gezer'de açılır. Gizli sekmede hep Gezer'de kalır.", a.uygulamadaAc) {
+            a.uygulamadaAcSec(it)
+        }
         AnahtarSatiri("Kullanılmayan sekmeleri uyut",
             "10 dakikadır bakılmayan sekmeler belleği boşaltır (en çok 6 sekme canlı kalır). Dokununca kaldığı yerden, geçmişi ve kaydırma yeriyle açılır. Ses çalan, yazı yazılmış ve AvukatOS sekmeleri uyutulmaz.", a.sekmeUyut) {
             a.sekmeUyutSec(it)

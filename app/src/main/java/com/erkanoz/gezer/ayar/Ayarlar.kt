@@ -134,6 +134,16 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun acilistaBaslangicSec(b: Boolean) { acilistaBaslangic = b; t.edit().putBoolean("acilistaBaslangic", b).apply() }
 
+    /** Dokunulan bağlantıyı açan bir uygulama varsa (Play Store, YouTube, Maps...) o uygulamada aç (Chrome gibi). */
+    var uygulamadaAc by mutableStateOf(t.getBoolean("uygulamadaAc", true))
+        private set
+    fun uygulamadaAcSec(b: Boolean) { uygulamadaAc = b; t.edit().putBoolean("uygulamadaAc", b).apply() }
+
+    /** Adres çubuğunda yazarken arama motorundan öneri (yazılan Google'a gider; gizli sekmede hiç gitmez). */
+    var aramaOnerileri by mutableStateOf(t.getBoolean("aramaOnerileri", true))
+        private set
+    fun aramaOnerileriSec(b: Boolean) { aramaOnerileri = b; t.edit().putBoolean("aramaOnerileri", b).apply() }
+
     /** Yüzen indirme simgesi: indirme sürerken sayfanın üstünde ilerlemeyi gösterir. */
     var indirmeSimgesi by mutableStateOf(t.getBoolean("indirmeSimgesi", true))
         private set

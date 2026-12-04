@@ -130,6 +130,11 @@ class Motor(
             userAgentString = if (s.masaustu) masaustuKimlik else kimlik
             if (s.gizli && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) cacheMode = WebSettings.LOAD_NO_CACHE
         }
+        // Geçiş anahtarları (passkey): sitenin WebAuthn isteği Android'in kimlik yöneticisine gider
+        // (Google Şifre Yöneticisi, Samsung Pass, Bitwarden...). Açık değilse "Geçiş anahtarı kullan" düğmesi hiçbir şey yapmaz.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION))
+            androidx.webkit.WebSettingsCompat.setWebAuthenticationSupport(wv.settings,
+                androidx.webkit.WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         kimlikBilgisi(wv)
         hizAyarlari(wv)
@@ -421,6 +426,18 @@ class Motor(
             if (uyap.gezinmedenOnce(s, adres)) return true
             val sema = req.url.scheme?.lowercase()
             if (sema == "http" || sema == "https") {
+                // Bağlantıyı açan bir uygulama varsa (play.google.com → Play Store) orada aç. Yalnız kullanıcı
+                // dokununca ya da dokunuşun hemen ardından gelen yönlendirmede (kısa bağlantılar, arama motorlarının
+                // tıklama sayfaları); sayfanın kendi başına yaptığı gezinme kimseyi uygulamaya atmaz. Gizli sekmede yapılmaz.
+                val simdi = System.currentTimeMillis()
+                if (req.hasGesture()) s.dokunusZamani = simdi
+                val dokunusla = req.hasGesture() || simdi - s.dokunusZamani < 5000
+                if (dokunusla && !s.gizli && app.ayarlar.uygulamadaAc && uygulamadaAc(view, req.url)) {
+                    s.dokunusZamani = 0
+                    // Arada yüklenmiş boş bir yönlendirme sayfası (arama motorunun tıklama sayfası) kalmasın.
+                    if (!req.hasGesture() && !req.isRedirect && view.canGoBack()) view.goBack()
+                    return true
+                }
                 // Sabit bölme: dokunulan her bağlantı (aynı site dahil) karşı bölmede açılır; bu sayfa
                 // yerinde ve kaydırma konumunda kalır. Yönlendirmeler ve betik gezinmeleri sayılmaz.
                 if (s.sabit && req.hasGesture() && !req.isRedirect && adres.substringBefore('#') != view.url.orEmpty().substringBefore('#')) {
@@ -484,8 +501,9 @@ class Motor(
                 view.postDelayed({ if (view.scrollY < k / 2) view.scrollTo(0, k) }, 250)
             }
             sekmeler.kaydet() // uygulama aniden kapansa da sekmeler kaybolmasın
-            view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) s.baslik = it }
-            if (!s.gizli) app.gecmis.ekle(url, view.title)
+            // Açılamayan sayfa (DNS, bağlantı hatası) geçmişe ve önerilere girmez; başlığı WebView'in hata sayfasınındır.
+            if (s.hata == null) view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) s.baslik = it }
+            if (!s.gizli && s.hata == null) app.gecmis.ekle(url, view.title)
             if (!s.gizli && url.startsWith("http")) view.evaluateJavascript(com.erkanoz.gezer.ikon.Ikonlar.BETIK) { j ->
                 val d = runCatching { org.json.JSONArray(j) }.getOrNull()
                 app.ikonlar.sayfadan(url, if (d == null) emptyList() else (0 until d.length()).map { d.getString(it) })
@@ -545,6 +563,37 @@ class Motor(
         s.ileriGidebilir = view.canGoForward()
     }
 
+    /**
+     * Web bağlantısını, onu sahiplenen uygulamada açar (doğrulanmış uygulama bağlantıları; seçimi sistem yapar,
+     * yalnız tarayıcı açabiliyorsa hiçbir şey olmaz). Aynı sitenin içinde dolaşırken (youtube.com'da videoya
+     * dokunmak) dışarı atılmaz; başka siteden o uygulamanın sitesine geçişte açılır. Açtıysa true.
+     */
+    private fun uygulamadaAc(view: WebView, adres: Uri): Boolean {
+        // Play Store web bağlantıları uygulama bağlantısı olarak tanımlı değil; Chrome gibi market:// adresine çevrilir.
+        playMagazaAdresi(adres)?.let { magaza ->
+            val niyet = Intent(Intent.ACTION_VIEW, magaza).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return try { e.startActivity(niyet); true } catch (_: ActivityNotFoundException) { false }
+        }
+        val site = alanAdi(adres.toString())
+        if (site.isEmpty() || site == alanAdi(view.url.orEmpty())) return false
+        val niyet = Intent(Intent.ACTION_VIEW, adres).addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try { e.startActivity(niyet); true } catch (_: ActivityNotFoundException) { false }
+    }
+
+    /** play.google.com/store/apps/details?id=X → market://details?id=X (uygulama, geliştirici ve arama sayfaları). */
+    private fun playMagazaAdresi(adres: Uri): Uri? {
+        if (adres.host != "play.google.com") return null
+        val tur = when (adres.path?.trimEnd('/')) {
+            "/store/apps/details" -> "details"
+            "/store/apps/dev", "/store/apps/developer" -> "dev"
+            "/store/search" -> "search"
+            else -> return null
+        }
+        if (adres.getQueryParameter(if (tur == "search") "q" else "id").isNullOrBlank()) return null
+        return Uri.parse("market://$tur?${adres.encodedQuery}")
+    }
+
     /** tel:, mailto:, intent:, market: ... — uygulamasına gönder. */
     private fun disUygulama(view: WebView, adres: String): Boolean {
         val niyet = runCatching {
@@ -588,7 +637,7 @@ class Motor(
 
         override fun onReceivedTitle(view: WebView, title: String?) {
             val s = sekmeler.bul(view) ?: return
-            if (!title.isNullOrBlank() && !title.startsWith("http")) {
+            if (!title.isNullOrBlank() && !title.startsWith("http") && s.hata == null) {
                 s.baslik = title
                 if (!s.gizli) view.url?.let { app.gecmis.basligiGuncelle(it, title) }
             }

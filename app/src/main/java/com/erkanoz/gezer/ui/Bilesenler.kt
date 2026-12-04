@@ -234,13 +234,36 @@ fun AdresCubugu(
         else -> sekme?.alan?.ifBlank { gorunenAdres(adres) } ?: ""
     }
 
-    fun git(girdi: String = deger.text) {
-        val hedef = girdiyiAdreseCevir(girdi)
+    fun git(girdi: String = deger.text, hazirAdres: String? = null) {
+        val hedef = hazirAdres ?: girdiyiAdreseCevir(girdi)
         if (hedef.isBlank()) return
         val s = sekme ?: e.sekmeler.yeni()
         e.sekmeler.ac(s, hedef)
         odak.clearFocus()
     }
+    // Yazarken: satır içi tamamlama (Chrome gibi), geçmiş/yer imi ve arama önerileri. Arama işi ana
+    // iş parçacığında yapılmaz; her harfte klavye akıcı kalsın.
+    var silindi by remember { mutableStateOf(false) }
+    val yazilan = if (odakli) deger.text else ""
+    val duzenleniyor = odakli && yazilan.isNotBlank() && yazilan != adres && !(kilitli && yazilan == kisa)
+    var yerel by remember { mutableStateOf(emptyList<Oneri>()) }
+    var arama by remember { mutableStateOf(emptyList<String>()) }
+    androidx.compose.runtime.LaunchedEffect(yazilan, duzenleniyor) {
+        if (!duzenleniyor) { yerel = emptyList(); return@LaunchedEffect }
+        val imler = e.app.yerImleri.liste.map { Oneri(it.adres, it.baslik, true) }
+        val gecmis = e.app.gecmis
+        val kayitlar = gecmis.liste.toList()
+        yerel = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { oneriler(imler, gecmis, kayitlar, yazilan) }
+    }
+    val aramaAcik = e.app.ayarlar.aramaOnerileri && sekme?.gizli != true
+    androidx.compose.runtime.LaunchedEffect(yazilan, duzenleniyor, aramaAcik) {
+        if (!duzenleniyor || !aramaAcik || yazilan.contains("://")) { arama = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(120)
+        aramaOnerileriGetir(yazilan.trim())?.let { arama = it }
+    }
+    val tamamlama = if (duzenleniyor && !silindi && deger.selection.collapsed && deger.selection.end == yazilan.length)
+        satirIciTamamla(yazilan, yerel) else null
+
     val odakIstek = remember { androidx.compose.ui.focus.FocusRequester() }
     val istek = e.ui.adreseOdaklan
     androidx.compose.runtime.LaunchedEffect(istek) { if (istek > 0) runCatching { odakIstek.requestFocus() } }
@@ -277,7 +300,16 @@ fun AdresCubugu(
             value = if (odakli) deger else TextFieldValue(kisa),
             onValueChange = {
                 // Odaklanan dokunuş imleci ESKİ (kısa) metne koyar; tam adres seçiliyken bunu yok say.
-                if (odakli && !(it.text == kisa && kisa != adres && (deger.text == adres || kilitli))) deger = it
+                if (odakli && !(it.text == kisa && kisa != adres && (deger.text == adres || kilitli))) {
+                    val sondanSilme = it.text.length == deger.text.length - 1 && deger.text.startsWith(it.text)
+                    when {
+                        // Tamamlama varken ilk geri silme yalnız tamamlamayı kaldırır (Chrome gibi).
+                        tamamlama != null && sondanSilme -> { silindi = true; return@BasicTextField }
+                        it.text.length < deger.text.length -> silindi = true
+                        it.text != deger.text -> silindi = false
+                    }
+                    deger = it
+                }
             },
             singleLine = true,
             textStyle = TextStyle(color = Renk.Yazi, fontSize = 15.sp,
@@ -286,14 +318,16 @@ fun AdresCubugu(
                 textAlign = if (odakli) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.Center),
             cursorBrush = SolidColor(Renk.Yazi),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onGo = { git() }),
+            keyboardActions = KeyboardActions(onGo = { if (tamamlama != null) git(hazirAdres = tamamlama.second) else git() }),
+            visualTransformation = if (tamamlama != null) TamamlamaGorunumu(tamamlama.first, Renk.Yazi.copy(alpha = 0.16f))
+                else androidx.compose.ui.text.input.VisualTransformation.None,
             modifier = Modifier
                 .weight(1f)
                 .padding(start = 8.dp)
                 .focusRequester(odakIstek)
                 .semantics { contentDescription = "Adres" }
                 .onFocusChanged { f ->
-                    if (f.isFocused && !odakli) deger = if (kilitli) TextFieldValue("") else TextFieldValue(adres, TextRange(0, adres.length))
+                    if (f.isFocused && !odakli) { deger = if (kilitli) TextFieldValue("") else TextFieldValue(adres, TextRange(0, adres.length)); silindi = false }
                     odakli = f.isFocused
                     e.ui.adresOdakli = f.isFocused
                 },
@@ -309,18 +343,31 @@ fun AdresCubugu(
             if (deger.text.isNotEmpty())
                 IkonDugme(Icons.Filled.Close, "Temizle", { deger = TextFieldValue("") }, boyut = 34.dp, renk = Renk.Soluk)
             else IkonDugme(Icons.Filled.Mic, "Sesle ara", { e.sesliAra() }, boyut = 34.dp, renk = Renk.Soluk)
-            // Yazarken öneriler (geçmiş ve yer imleri): ayrı pencerede, çubuğun ÜSTÜNDE.
-            val yazilan = deger.text
-            if (yazilan.isNotBlank() && yazilan != adres) {
-                val oneriler = remember(yazilan) { oneriler(e, yazilan) }
-                if (oneriler.isNotEmpty()) OneriListesi(oneriler) { git(it) }
-                // Yazılan, ilk önerinin alan adının başıysa (ör. "soz" → sozcu.com.tr) o sayfa önden getirilir.
-                val aday = oneriler.firstOrNull()?.adres?.takeIf {
-                    yazilan.length >= 3 && gorunenAdres(it).startsWith(yazilan.trim(), ignoreCase = true)
+            // Öneriler ayrı pencerede: çubuğun hangi yanında yer varsa orada.
+            if (duzenleniyor) {
+                val aranan = yazilan.trim()
+                val satirlar = buildList<OneriSatiri> {
+                    yerel.take(if (arama.isEmpty()) 6 else 4).forEach { add(OneriSatiri.Sayfa(it)) }
+                    arama.filter { !it.equals(aranan, true) }.take(if (yerel.isEmpty()) 6 else 4).forEach { add(OneriSatiri.Arama(it)) }
                 }
+                if (satirlar.isNotEmpty()) OneriListesi(satirlar, sec = { o ->
+                    when (o) {
+                        is OneriSatiri.Sayfa -> git(hazirAdres = o.oneri.adres)
+                        is OneriSatiri.Arama -> git(o.metin)
+                        is OneriSatiri.BuSayfa -> {}
+                    }
+                }, doldur = { metin -> deger = TextFieldValue("$metin ", TextRange(metin.length + 1)); silindi = true })
+                // Tamamlanan site önden getirilir: Git'e basınca hazır olsun.
+                val aday = tamamlama?.second
                 androidx.compose.runtime.LaunchedEffect(aday) {
                     if (aday != null) { kotlinx.coroutines.delay(300); e.motor.onYukle(aday) }
                 }
+            } else if (yazilan == adres && adres.startsWith("http") && !kilitli) {
+                // Henüz yazılmadı: bu sayfanın satırı (kopyala, paylaş; dokun: düzenle).
+                OneriListesi(listOf(OneriSatiri.BuSayfa(sekme?.baslik.orEmpty(), adres)), sec = {
+                    deger = TextFieldValue(adres, TextRange(adres.length))
+                }, doldur = {}, kopyala = { e.motor.kopyala(adres); odak.clearFocus() },
+                    paylas = { e.paylas(adres, sekme?.baslik.orEmpty()); odak.clearFocus() })
             }
         } else {
             if (etiket != null)
@@ -347,12 +394,74 @@ fun AdresCubugu(
 
 private data class Oneri(val adres: String, val baslik: String, val yerImi: Boolean)
 
-private fun oneriler(e: MainActivity, metin: String): List<Oneri> {
+private sealed interface OneriSatiri {
+    data class Sayfa(val oneri: Oneri) : OneriSatiri
+    data class Arama(val metin: String) : OneriSatiri
+    data class BuSayfa(val baslik: String, val adres: String) : OneriSatiri
+}
+
+/** Yer imleri ve geçmişten öneri. Arka planda çalışır; listeler ana iş parçacığında kopyalanıp verilir. */
+private fun oneriler(imler: List<Oneri>, gecmis: com.erkanoz.gezer.gecmis.Gecmis,
+                     kayitlar: List<com.erkanoz.gezer.gecmis.GecmisKaydi>, metin: String): List<Oneri> {
     val m = metin.trim()
-    val imler = e.app.yerImleri.liste.filter { it.adres.contains(m, true) || it.baslik.contains(m, true) }.take(3)
-        .map { Oneri(it.adres, it.baslik, true) }
-    val gecmis = e.app.gecmis.ara(m, 8).map { Oneri(it.adres, it.baslik, false) }
-    return (imler + gecmis).distinctBy { it.adres }.take(6)
+    // Adresi yazılanla başlayan yer imi önce (alan adı yazılıyorsa doğrudan o site).
+    val bulunan = imler.filter { it.adres.contains(m, true) || it.baslik.contains(m, true) }
+        .sortedByDescending { gorunenAdres(it.adres).startsWith(m, true) }.take(3)
+    val g = gecmis.ara(m, 8, kayitlar).map { Oneri(it.adres, it.baslik, false) }
+    // Alan adıyla başlayan geçmiş kaydı, başlığında geçen yer iminden önce gelsin.
+    val (basta, diger) = (bulunan + g).distinctBy { it.adres }.partition { gorunenAdres(it.adres).startsWith(m, true) }
+    return (basta + diger).take(6)
+}
+
+/**
+ * Satır içi tamamlama: yazılan, bir önerinin alan adının (ya da tam adresinin) başıysa kalanı.
+ * İkinci değer gidilecek adres (alan adı tamamlandıysa sitenin kökü).
+ */
+private fun satirIciTamamla(yazilan: String, liste: List<Oneri>): Pair<String, String>? {
+    if (yazilan.length < 2 || yazilan.any { it.isWhitespace() } || yazilan.contains("://")) return null
+    for (o in liste) {
+        val tam = gorunenAdres(o.adres)
+        val alan = tam.substringBefore('/')
+        if (alan.length > yazilan.length && alan.startsWith(yazilan, true)) {
+            val kok = runCatching { android.net.Uri.parse(o.adres) }.getOrNull()
+                ?.let { u -> u.scheme?.let { "$it://${u.host}/" } } ?: "https://$alan/"
+            return alan.substring(yazilan.length) to kok
+        }
+        if (tam.length > yazilan.length && tam.startsWith(yazilan, true)) return tam.substring(yazilan.length) to o.adres
+    }
+    return null
+}
+
+/** Tamamlanan kısım yazının ardında seçili gibi görünür; imleç ve düzenleme yalnız yazılan kısımda. */
+private class TamamlamaGorunumu(val ek: String, val zemin: Color) : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.input.TransformedText {
+        val n = text.length
+        val metin = androidx.compose.ui.text.buildAnnotatedString {
+            append(text)
+            pushStyle(androidx.compose.ui.text.SpanStyle(background = zemin)); append(ek); pop()
+        }
+        return androidx.compose.ui.text.input.TransformedText(metin, object : androidx.compose.ui.text.input.OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset
+            override fun transformedToOriginal(offset: Int) = minOf(offset, n)
+        })
+    }
+    override fun equals(other: Any?) = other is TamamlamaGorunumu && other.ek == ek && other.zemin == zemin
+    override fun hashCode() = ek.hashCode() * 31 + zemin.hashCode()
+}
+
+/** Google arama önerileri (Chrome'un kullandığı uç). Hata ya da zaman aşımında null: eski öneriler kalır. */
+private suspend fun aramaOnerileriGetir(sorgu: String): List<String>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    if (sorgu.isEmpty() || sorgu.length > 120) return@withContext emptyList()
+    runCatching {
+        val dil = java.util.Locale.getDefault().language.ifBlank { "tr" }
+        val baglanti = java.net.URL("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&hl=$dil&q=" +
+            java.net.URLEncoder.encode(sorgu, "UTF-8")).openConnection() as java.net.HttpURLConnection
+        baglanti.connectTimeout = 2500; baglanti.readTimeout = 2500; baglanti.useCaches = false
+        try {
+            val d = org.json.JSONArray(baglanti.inputStream.bufferedReader(Charsets.UTF_8).readText()).getJSONArray(1)
+            (0 until d.length()).map { d.getString(it) }
+        } finally { baglanti.disconnect() }
+    }.onFailure { if (com.erkanoz.gezer.BuildConfig.DEBUG) android.util.Log.w("Gezer", "arama önerisi alınamadı", it) }.getOrNull()
 }
 
 /**
@@ -361,11 +470,13 @@ private fun oneriler(e: MainActivity, metin: String): List<Oneri> {
  * kaydırılır. Böylece liste klavyenin ya da çubuğun üstüne binmez.
  */
 @Composable
-private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
+private fun OneriListesi(liste: List<OneriSatiri>, sec: (OneriSatiri) -> Unit, doldur: (String) -> Unit,
+                         kopyala: () -> Unit = {}, paylas: () -> Unit = {}) {
     val koyu = LocalPalet.current.koyu
     val yogunluk = androidx.compose.ui.platform.LocalDensity.current
     val klavye by androidx.compose.runtime.rememberUpdatedState(androidx.compose.foundation.layout.WindowInsets.ime.getBottom(yogunluk))
     var alan by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val ekranYuksekligi = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
     val konumlayici = remember {
         object : androidx.compose.ui.window.PopupPositionProvider {
             override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
@@ -374,7 +485,9 @@ private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
                 val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
                 val bosluk = 16
                 val ustBos = anchorBounds.top - bosluk * 2
-                val altBos = windowSize.height - klavye - anchorBounds.bottom - bosluk * 2
+                // windowSize görünür alandır (klavye zaten düşülmüş); klavye yalnız pencere onu kapsıyorsa düşülür.
+                val gorunurAlt = if (windowSize.height > ekranYuksekligi - klavye + bosluk) ekranYuksekligi - klavye else windowSize.height
+                val altBos = gorunurAlt - anchorBounds.bottom - bosluk * 2
                 val yukari = ustBos >= altBos
                 val yeni = maxOf(if (yukari) ustBos else altBos, 120)
                 if (yeni != alan) alan = yeni
@@ -387,7 +500,7 @@ private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
         properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         CompositionLocalProvider(LocalPalet provides if (koyu) KoyuPalet else AcikPalet) {
             Column(
-                Modifier.widthIn(min = 280.dp, max = 520.dp)
+                Modifier.widthIn(min = 300.dp, max = 560.dp)
                     .heightIn(max = with(yogunluk) { if (alan == Int.MAX_VALUE) 2000.dp else alan.toDp() })
                     .clip(RoundedCornerShape(18.dp)).background(Renk.Panel)
                     .border(1.dp, Renk.Cizgi, RoundedCornerShape(18.dp))
@@ -395,13 +508,29 @@ private fun OneriListesi(liste: List<Oneri>, sec: (String) -> Unit) {
             ) {
                 liste.forEach { o ->
                     Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { sec(o.adres) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { sec(o) }
+                            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(if (o.yerImi) Icons.Filled.Bookmark else Icons.Filled.History, null, tint = Renk.Soluk, modifier = Modifier.size(18.dp))
+                        val (ikon, ust, alt) = when (o) {
+                            is OneriSatiri.Sayfa -> Triple(if (o.oneri.yerImi) Icons.Filled.Bookmark else Icons.Filled.History,
+                                o.oneri.baslik.ifBlank { gorunenAdres(o.oneri.adres) }, gorunenAdres(o.oneri.adres))
+                            is OneriSatiri.Arama -> Triple(Icons.Filled.Search, o.metin, null)
+                            is OneriSatiri.BuSayfa -> Triple(Icons.Filled.Language, o.baslik.ifBlank { gorunenAdres(o.adres) }, gorunenAdres(o.adres))
+                        }
+                        Icon(ikon, null, tint = Renk.Soluk, modifier = Modifier.size(18.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(o.baslik.ifBlank { gorunenAdres(o.adres) }, color = Renk.Yazi, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(gorunenAdres(o.adres), color = Renk.Soluk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(ust, color = Renk.Yazi, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (alt != null) Text(alt, color = Renk.Soluk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        when (o) {
+                            // Öneriyi çubuğa al, yazmaya devam et (Chrome'daki ok).
+                            is OneriSatiri.Arama -> IkonDugme(Icons.Outlined.NorthWest, "Çubuğa al", { doldur(o.metin) }, boyut = 40.dp, renk = Renk.Soluk)
+                            is OneriSatiri.BuSayfa -> {
+                                IkonDugme(Icons.Outlined.ContentCopy, "Adresi kopyala", kopyala, boyut = 40.dp, renk = Renk.Soluk)
+                                IkonDugme(Icons.Outlined.Share, "Paylaş", paylas, boyut = 40.dp, renk = Renk.Soluk)
+                            }
+                            else -> {}
                         }
                     }
                 }

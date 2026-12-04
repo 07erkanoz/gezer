@@ -63,6 +63,8 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var usttenTasti = false
     /** Başka uygulamadan açıldı: geçmişi bitince geri tuşu sekmeyi kapatıp o uygulamaya döner. */
     var disaridan = false
+    /** Son dokunuşla başlayan gezinmenin zamanı: hemen ardından gelen yönlendirmeler de dokunuştan sayılır. */
+    var dokunusZamani = 0L
 
     /** Bu sayfada kayıtlı giriş var: "Doldur" çubuğu. Sayfa değişince düşer. */
     var doldurTeklifi by mutableStateOf<DoldurTeklifi?>(null)

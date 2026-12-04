@@ -25,7 +25,10 @@ class Gecmis(ctx: Context) {
     private val kapsam = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var yazma: Job? = null
 
-    companion object { const val SINIR = 5000 }
+    companion object {
+        const val SINIR = 5000
+        private val HATA_BASLIKLARI = setOf("Webpage not available", "Web sayfası kullanılamıyor", "Web sayfasına ulaşılamıyor")
+    }
 
     init {
         runCatching {
@@ -35,6 +38,8 @@ class Gecmis(ctx: Context) {
                 liste.add(GecmisKaydi(o.getString("a"), o.optString("b"), o.optLong("z")))
             }
         }
+        // Eski sürümlerin geçmişe yazdığı açılamayan sayfalar (WebView'in hata sayfası başlığıyla) temizlenir.
+        if (liste.removeAll { it.baslik in HATA_BASLIKLARI }) yaz()
     }
 
     fun ekle(ham: String, baslik: String?) {
@@ -54,7 +59,8 @@ class Gecmis(ctx: Context) {
     }
 
     /** Geçmişe ve önerilere girmeyen ara sayfalar (Google robot doğrulaması vb.). */
-    private fun atlanir(adres: String) = Regex("^https?://(www\\.)?google\\.[a-z.]+/sorry/").containsMatchIn(adres)
+    private fun atlanir(adres: String) = ATLANAN.containsMatchIn(adres)
+    private val ATLANAN = Regex("^https?://(www\\.)?google\\.[a-z.]+/sorry/")
 
     /** Başlık sayfa bittikten sonra geldiyse son kaydı güncelle. */
     fun basligiGuncelle(adres: String, baslik: String) {
@@ -86,12 +92,12 @@ class Gecmis(ctx: Context) {
     }
 
     /** Adres çubuğu önerisi: adres ya da başlıkta geçen, en sık ziyaret edilen önce. */
-    fun ara(metin: String, kac: Int): List<GecmisKaydi> {
+    fun ara(metin: String, kac: Int, kayitlar: List<GecmisKaydi> = liste): List<GecmisKaydi> {
         val m = metin.trim()
         if (m.isEmpty()) return emptyList()
         val sayim = HashMap<String, Int>()
         val ilkKayit = LinkedHashMap<String, GecmisKaydi>()
-        for (k in liste) {
+        for (k in kayitlar) {
             if (atlanir(k.adres)) continue
             val sade = k.adres.removePrefix("https://").removePrefix("http://").removePrefix("www.")
             if (!sade.contains(m, true) && !k.baslik.contains(m, true)) continue
