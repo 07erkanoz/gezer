@@ -86,6 +86,13 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- Eşitleme eşleştirme kodu: yalnız Eşitleme ekranında kod alanını doldurur, kendiliğinden katılmaz. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="gezer-esitle" android:host="katil" />
+            </intent-filter>
             <!-- Herhangi bir uygulamada metin seçince "Gezer'de ara" -->
             <intent-filter android:label="Gezer'de ara">
                 <action android:name="android.intent.action.PROCESS_TEXT" />

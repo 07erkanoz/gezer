@@ -156,6 +156,7 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
                 Panel.GECMIS -> GecmisPaneli(e, ui)
                 Panel.KOLEKSIYONLAR -> KoleksiyonlarPaneli(e, ui)
                 Panel.ALINTILAR -> KoleksiyonlarPaneli(e, ui, yalnizAlintilar = true)
+                Panel.ESITLEME -> EsitlemePaneli(e, ui)
                 Panel.YOK, Panel.SEKMELER -> Unit
             } }
         }
@@ -164,7 +165,7 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
 }
 
 @Composable
-private fun PanelBasligi(baslik: String, ui: ArayuzDurumu, eylem: @Composable () -> Unit = {}) {
+internal fun PanelBasligi(baslik: String, ui: ArayuzDurumu, eylem: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -319,6 +320,8 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "Uygulama koyu temadayken siteler de koyu açılır; koyu görünümü olmayanlar koyulaştırılır. Kapalıyken her site kendi açık renginde açılır. Yeni açılan sekmelerde geçerli olur.", a.sayfaKoyu) {
             a.sayfaKoyuSec(it); e.sayfaTemasiniYenile()
         }
+        Text("Eşitleme", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        EsitlemeSatiri(e, ui)
         Text("Yedek", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         var yedekKipi by remember { mutableStateOf<Boolean?>(null) } // true: oluştur, false: geri yükle
         Text("Ayarlar, sekmeler, çalışma alanları, yer imleri, koleksiyonlar, alıntılar, notlar ve geçmiş tek dosyada, senin parolanla şifreli. " +
@@ -374,7 +377,7 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
 }
 
 @Composable
-private fun AnahtarSatiri(baslik: String, aciklama: String, acik: Boolean, degisti: (Boolean) -> Unit) {
+internal fun AnahtarSatiri(baslik: String, aciklama: String, acik: Boolean, degisti: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel).clickable { degisti(!acik) }
         .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -636,7 +639,7 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu, y
                 ) {
                     Row {
                         Box(Modifier.padding(top = 2.dp, end = 10.dp).width(3.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(Renk.Soluk))
-                        Text(a.metin, color = Renk.Yazi, fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        Text(listOf(a.metin, a.not).filter { it.isNotBlank() }.joinToString("\n\n"), color = Renk.Yazi, fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                             maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 10.dp))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -974,6 +977,7 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                         { kisayolEkle = true }, { duzenlenen = it })
                     Spacer(Modifier.height(32.dp))
                     KaldiginYer(e, sekme, genislik)
+                    DigerCihazlarda(e, genislik.padding(top = 24.dp))
                     Spacer(Modifier.height(96.dp))
                 }
                 IkonDugme(Icons.Filled.Palette, "Ayarlar: tema, arka plan, bağlantılar", { e.ui.panel = Panel.GORUNUM },
@@ -1122,6 +1126,7 @@ private fun YeniAnaSayfa(
                 if (sonSekmeler.isNotEmpty()) DevamKartlari(e, sekme, sonSekmeler, genis, false, Modifier.fillMaxWidth())
                 CalismaAlanlari(e, false, {}, Modifier.fillMaxWidth(), anaSayfada = true)
             }
+            DigerCihazlarda(e, Modifier.fillMaxWidth())
             e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, Modifier.fillMaxWidth()) }
             VarsayilanKarti(e, Modifier.fillMaxWidth())
             SikSiteOnerisi(e, Modifier.fillMaxWidth())

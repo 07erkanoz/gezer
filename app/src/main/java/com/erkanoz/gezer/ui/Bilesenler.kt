@@ -133,7 +133,7 @@ import com.erkanoz.gezer.uyap.UyapDonus
 import kotlin.math.abs
 
 /** Gezer'in açılır panelleri. SEKMELER: küçük sekme seçici. */
-enum class Panel { YOK, SEKMELER, INDIRMELER, KASA, YERIMLERI, GORUNUM, GECMIS, KOLEKSIYONLAR, ALINTILAR }
+enum class Panel { YOK, SEKMELER, INDIRMELER, KASA, YERIMLERI, GORUNUM, GECMIS, KOLEKSIYONLAR, ALINTILAR, ESITLEME }
 
 class ArayuzDurumu {
     var panel by mutableStateOf(Panel.YOK)
@@ -150,6 +150,8 @@ class ArayuzDurumu {
     var adresOdakli by mutableStateOf(false)
     /** Açık QR penceresinin adresi. */
     var qr by mutableStateOf<String?>(null)
+    /** "Cihaza gönder" penceresi bu sayfa için açık. */
+    var cihazaGonder by mutableStateOf<Pair<String, String>?>(null)
     var siteDenetimi by mutableStateOf<Pair<Long, String>?>(null)
     /** İki bölme yerleşim paneli (Windows döşeme gibi) açık mı. */
     var yerlesim by mutableStateOf(false)
@@ -911,6 +913,8 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
                     })
                     Kutucuk(Icons.Outlined.SpaceDashboard, "Çalışma alanı", onClick = kapat { ui.yerlesim = true })
                     Kutucuk(Icons.Outlined.FormatQuote, "Alıntılar", onClick = kapat { ui.panel = Panel.ALINTILAR })
+                    if (e.app.esitleme.bagli) Kutucuk(Icons.Outlined.Devices, "Cihaza gönder",
+                        onClick = kapat { ui.cihazaGonder = adres to s.gorunenBaslik })
                 }
                 satir {
                     Kutucuk(Icons.Outlined.OfflinePin, "Çevrimdışı", onClick = kapat { e.motor.cevrimdisiKaydet(s) })
