@@ -39,6 +39,6 @@ En son APK'yı [Sürümler](../../releases) sayfasından indirip kurun. Android 
 
 GitHub sürümüne imzalı APK ile aynı adlı `.sha256` dosyasını ekleyin. Örneğin `gezer.apk` için `sha256sum gezer.apk > gezer.apk.sha256` ile dosyayı üretin. Uygulama, eşleşen doğrulama dosyası bulunan APK’ları kabul eder.
 
-GitHub Actions’taki **Android sürüm derlemesi**, birim testlerini çalıştırıp imzasız APK üretir. Bu çıktı, yayın anahtarıyla yerelde imzalanarak GitHub Releases’a yüklenir.
+GitHub Actions’taki **Android sürüm derlemesi ve yayını**, `main` dalında elle başlatılır. Birim testlerinden sonra APK’yı şifreli yayın anahtarıyla imzalar, sertifikayı doğrular ve APK ile SHA-256 dosyasını GitHub Releases’da yayımlar. Yeni yayın için `app/build.gradle.kts` dosyasındaki `versionName` ve `versionCode` değerlerini artırın. APK ve doğrulama dosyasıyla yayımlanmış bir sürüm korunur.
 
 Fold ölçümleri için Deneme APK’sı kurulu cihazda `bash araclar/fold-performans.sh` üç soğuk açılış ölçer. Aynı betik `sekme-secici`, `yirmi-sekme` ve `katlama` senaryolarında kare sürelerini, takılan kareleri ve bellek kullanımını raporlar.

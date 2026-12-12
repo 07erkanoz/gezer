@@ -1,4 +1,4 @@
-name: Android sürüm derlemesi
+name: Android sürüm derlemesi ve yayını
 
 on:
   workflow_dispatch:
@@ -6,10 +6,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-release
+
 jobs:
   android:
+    if: github.ref == 'refs/heads/main'
+    environment: release-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      version: ${{ steps.sign.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -24,9 +31,72 @@ jobs:
           packages: 'platforms;android-36 build-tools;36.0.0'
       - name: Birim testleri ve imzasız APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -Pgezer.imzasiz=true
+      - name: APK imzala ve yayın sertifikasını doğrula
+        id: sign
+        env:
+          GEZER_KEYSTORE_BASE64: ${{ secrets.GEZER_KEYSTORE_BASE64 }}
+          GEZER_KEYSTORE_PASSWORD: ${{ secrets.GEZER_KEYSTORE_PASSWORD }}
+          GEZER_KEY_ALIAS: ${{ secrets.GEZER_KEY_ALIAS }}
+          GEZER_KEY_PASSWORD: ${{ secrets.GEZER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${GEZER_KEYSTORE_BASE64:?}" "${GEZER_KEYSTORE_PASSWORD:?}" "${GEZER_KEY_ALIAS:?}" "${GEZER_KEY_PASSWORD:?}"
+          umask 077
+          key_file="$(mktemp "$RUNNER_TEMP/gezer-key.XXXXXX")"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s' "$GEZER_KEYSTORE_BASE64" | base64 --decode > "$key_file"
+          unset GEZER_KEYSTORE_BASE64
+
+          build_dir=app/build/outputs/apk/release
+          version="$(jq -er '.elements[0].versionName | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' "$build_dir/output-metadata.json")"
+          out_dir="$RUNNER_TEMP/gezer-release"
+          mkdir -p "$out_dir"
+          apk="gezer-$version.apk"
+          apksigner="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$key_file" --ks-key-alias "$GEZER_KEY_ALIAS" \
+            --ks-pass env:GEZER_KEYSTORE_PASSWORD --key-pass env:GEZER_KEY_PASSWORD \
+            --out "$out_dir/$apk" "$build_dir/app-release-unsigned.apk"
+          unset GEZER_KEYSTORE_PASSWORD GEZER_KEY_PASSWORD GEZER_KEY_ALIAS
+          certificate="$("$apksigner" verify --print-certs "$out_dir/$apk" | awk '/certificate SHA-256 digest:/ {print $NF}')"
+          if [[ "$certificate" != 00d53f71c559e41a9a1a8e6a66b34791b40bf3b01a0183c9c28c5389c9d87c12 ]]; then
+            echo "::error::APK yayın sertifikası mevcut Gezer sürümüyle eşleşmiyor."
+            exit 1
+          fi
+          (cd "$out_dir" && sha256sum "$apk" > "$apk.sha256")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: gezer-release-unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: gezer-release-signed
+          path: |
+            ${{ runner.temp }}/gezer-release/*.apk
+            ${{ runner.temp }}/gezer-release/*.apk.sha256
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: gezer-release-signed
+      - name: İmzalı APK ve SHA-256 dosyasını Releases’a ekle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.android.outputs.version }}
+        run: |
+          set -euo pipefail
+          apk="gezer-$VERSION.apk"
+          tag="v$VERSION"
+          sha256sum --check "$apk.sha256"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets,isDraft |
+              jq -e --arg apk "$apk" '([.assets[].name]) as $names | (.isDraft | not) and
+                ($names | index($apk) != null and index($apk + ".sha256") != null)' >/dev/null; then
+            echo "Release $tag zaten APK ve SHA-256 dosyasıyla yayımlanmış."
+            exit 0
+          fi
+          gh release create "$tag" "$apk" "$apk.sha256" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Gezer $VERSION" --generate-notes --latest
