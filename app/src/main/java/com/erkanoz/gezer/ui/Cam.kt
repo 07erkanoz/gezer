@@ -60,8 +60,17 @@ class CamArka(private val etkinlik: Activity) {
     private var surum = 0
     private val ana = Handler(Looper.getMainLooper())
 
-    fun kullan() {
-        if (kullanan++ == 0) yakala()
+    fun kullan(hizli: Boolean = false) {
+        if (kullanan++ == 0) {
+            val istek = ++surum
+            val cekim = Runnable { if (istek == surum) yakala() }
+            if (hizli) {
+                // Menü ayrı pencerede çizilir. Sabit gecikme yerine ilk kareden sonra ana pencereyi kopyala.
+                etkinlik.window.decorView.postOnAnimation { ana.post(cekim) }
+            } else {
+                ana.postDelayed(cekim, 80)
+            }
+        }
     }
 
     fun birak() {
@@ -150,14 +159,15 @@ private fun DrawScope.camCiz(cam: CamArka, g: ImageBitmap, yer: Offset, saydamli
  * yumuşakça cama döner. Yalnız ayrı pencereli katmanlarda kullanılmalı (ana pencerenin
  * kendi görüntüsünü arkasına koyar).
  */
-fun Modifier.cam(sekil: Shape, zemin: Color, kenar: Boolean = true): Modifier = composed {
+fun Modifier.cam(sekil: Shape, zemin: Color, kenar: Boolean = true, hizli: Boolean = false): Modifier = composed {
     val cam = LocalCam.current
-    DisposableEffect(cam) { cam?.kullan(); onDispose { cam?.birak() } }
+    DisposableEffect(cam, hizli) { cam?.kullan(hizli); onDispose { cam?.birak() } }
     val g = cam?.goruntu
     val koyu = LocalPalet.current.koyu
-    val oran by animateFloatAsState(if (g != null) 1f else 0f, tween(220), label = "cam")
+    val oran by animateFloatAsState(if (g != null) 1f else 0f, tween(if (hizli) 90 else 220), label = "cam")
     var yer by remember { mutableStateOf(Offset.Zero) }
     val ortu = if (koyu) 0.76f else 0.8f
+    val ilkOpaklik = if (hizli) 1f else zemin.alpha.coerceAtLeast(0.94f)
     this.onGloballyPositioned { yer = it.positionOnScreen() }
         .clip(sekil)
         .drawBehind {
@@ -165,7 +175,7 @@ fun Modifier.cam(sekil: Shape, zemin: Color, kenar: Boolean = true): Modifier = 
                 camCiz(cam, g, yer)
                 drawRect(Color.Black.copy(alpha = if (koyu) 0.3f else 0.1f)) // arka deseni bastır: yazı okunsun
             }
-            drawRect(zemin.copy(alpha = lerp(zemin.alpha.coerceAtLeast(0.94f), ortu * zemin.alpha.coerceAtLeast(0.94f), oran)))
+            drawRect(zemin.copy(alpha = lerp(ilkOpaklik, ortu * zemin.alpha.coerceAtLeast(0.94f), oran)))
         }
         .then(if (kenar) Modifier.border(1.dp, Brush.verticalGradient(
             if (koyu) listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))
@@ -193,12 +203,12 @@ fun Modifier.camArkaPlan(): Modifier = composed {
  * Cam görüntüsü yoksa takım olduğu gibi kalır.
  */
 @Composable
-fun CamIcerik(icerik: @Composable () -> Unit) {
+fun CamIcerik(hemen: Boolean = false, icerik: @Composable () -> Unit) {
     val p = LocalPalet.current
-    val g = LocalCam.current?.goruntu
-    if (g == null || p.murekkep == Color.Transparent) { icerik(); return }
-    val yeni = remember(p) {
-        p.copy(panel = p.panel.copy(alpha = if (p.koyu) 0.72f else 0.8f), panel2 = p.panel2.copy(alpha = if (p.koyu) 0.78f else 0.86f))
+    val camHazir = hemen || LocalCam.current?.goruntu != null
+    val yeni = remember(p, camHazir) {
+        if (!camHazir || p.murekkep == Color.Transparent) p
+        else p.copy(panel = p.panel.copy(alpha = if (p.koyu) 0.72f else 0.8f), panel2 = p.panel2.copy(alpha = if (p.koyu) 0.78f else 0.86f))
     }
     CompositionLocalProvider(LocalPalet provides yeni, content = icerik)
 }
@@ -214,6 +224,9 @@ fun CamMenu(
     androidx.compose.material3.DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest, shape = shape,
         containerColor = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 12.dp,
-        modifier = Modifier.cam(shape, Renk.Panel),
-    ) { CamIcerik { androidx.compose.foundation.layout.Column(content = content) } }
+        modifier = Modifier.cam(shape, Renk.Panel, hizli = true),
+    ) {
+        if (LocalSistemCubuguKipi.current != SistemCubuguKipi.NORMAL) PencereCubuklari()
+        CamIcerik(hemen = true) { androidx.compose.foundation.layout.Column(content = content) }
+    }
 }

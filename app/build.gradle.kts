@@ -10,6 +10,7 @@ val imza = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+val imzasizDerleme = providers.gradleProperty("gezer.imzasiz").map(String::toBoolean).orElse(false)
 
 android {
     namespace = "com.erkanoz.gezer"
@@ -19,8 +20,8 @@ android {
         applicationId = "com.erkanoz.gezer"
         minSdk = 33
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.1.11"
+        versionCode = 13
+        versionName = "0.1.12"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -40,12 +41,21 @@ android {
             // Geliştirmede AvukatOS web sunucusu (Vite, 5173) emülatörden 10.0.2.2 ile görülür.
             buildConfigField("boolean", "AVUKATOS_YEREL", "true")
         }
+        create("preview") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-deneme.12"
+            manifestPlaceholders["uygulamaAdi"] = "Gezer Deneme"
+            buildConfigField("boolean", "AVUKATOS_YEREL", "false")
+        }
         release {
             manifestPlaceholders["uygulamaAdi"] = "Gezer"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("yayin") ?: signingConfigs.getByName("debug")
+            signingConfig = if (imzasizDerleme.get()) null
+                else signingConfigs.findByName("yayin") ?: signingConfigs.getByName("debug")
             buildConfigField("boolean", "AVUKATOS_YEREL", "false")
         }
     }

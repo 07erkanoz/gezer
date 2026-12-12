@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -77,6 +75,7 @@ class BaglamIstegi(
     val eylemler: List<BaglamEylemi>,
     val x: Float,
     val y: Float,
+    val sekme: com.erkanoz.gezer.sekme.Sekme,
 )
 
 /**
@@ -95,8 +94,9 @@ fun BaglamMenusu(e: MainActivity, ist: BaglamIstegi) {
         val yogunluk = androidx.compose.ui.platform.LocalDensity.current
         val yog = yogunluk.density
         // Kart durum ve gezinme çubuklarının altına girmesin.
-        val ustSinir = WindowInsets.systemBars.getTop(yogunluk)
-        val altSinir = WindowInsets.systemBars.getBottom(yogunluk)
+        val kenar = tarayiciKenarPayi()
+        val ustSinir = kenar.getTop(yogunluk)
+        val altSinir = kenar.getBottom(yogunluk)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * acilis.value))
             .clickable(interactionSource = null, indication = null, onClick = kapat)) {
             var ustteAcildi by remember { mutableStateOf(false) }
@@ -147,8 +147,13 @@ fun BaglamMenusu(e: MainActivity, ist: BaglamIstegi) {
 @Composable
 private fun Onizleme(e: MainActivity, ist: BaglamIstegi) {
     // WebView ayarları yalnız ana iş parçacığında okunur: tarayıcı kimliği önce alınır.
-    val kimlik = remember { e.sekmeler.odakta?.webView?.settings?.userAgentString }
-    val resim by produceState<ImageBitmap?>(null, ist.gorsel) { value = ist.gorsel?.let { kucukResim(it, kimlik) } }
+    val kimlik = remember(ist) { ist.sekme.webView?.settings?.userAgentString }
+    val resim by produceState<ImageBitmap?>(null, ist) {
+        value = ist.gorsel?.let { adres ->
+            val cerez = if (adres.startsWith("http")) e.motor.cerez(ist.sekme, adres) else null
+            kucukResim(adres, kimlik, cerez)
+        }
+    }
     val r = resim
     if (r != null) {
         Image(r, null, Modifier.fillMaxWidth().heightIn(max = 140.dp).background(Color.Black.copy(alpha = 0.06f)),
@@ -214,7 +219,7 @@ private fun Satir(e: MainActivity, o: BaglamEylemi) {
 }
 
 /** Önizleme görseli: küçültülerek okunur (en çok 6 MB, kenar ~480 px). */
-private suspend fun kucukResim(adres: String, kimlik: String?): ImageBitmap? = withContext(Dispatchers.IO) {
+private suspend fun kucukResim(adres: String, kimlik: String?, cerez: String?): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
         val bayt: ByteArray = if (adres.startsWith("data:")) {
             val v = adres.substringAfter(',')
@@ -223,7 +228,8 @@ private suspend fun kucukResim(adres: String, kimlik: String?): ImageBitmap? = w
         } else {
             val c = (java.net.URL(adres).openConnection() as java.net.HttpURLConnection).apply {
                 connectTimeout = 5000; readTimeout = 8000
-                android.webkit.CookieManager.getInstance().getCookie(adres)?.let { setRequestProperty("Cookie", it) }
+                instanceFollowRedirects = false
+                cerez?.let { setRequestProperty("Cookie", it) }
                 kimlik?.let { setRequestProperty("User-Agent", it) }
             }
             try {

@@ -16,7 +16,8 @@ Katlanabilir telefonlar için yazılmış, Android WebView tabanlı bir tarayıc
 - **Kendi indirme alanı:** arka planda indirme ve bildirim
 - **Şifre kasası:** Android Keystore ile şifreli, cihazda kalır
 - **Site izinleri:** kamera, mikrofon ve konum için site başına karar
-- **Varsayılan tarayıcı:** başka uygulamalardan gelen bağlantılar, "Paylaş › Gezer'de aç" ve seçili metinde "Gezer'de ara"; dış bağlantıda geri tuşu çağıran uygulamaya döner
+- **Varsayılan tarayıcı:** başka uygulamalardan gelen bağlantılar, "Paylaş › Gezer'de aç" ve seçili metinde "Gezer'de ara"
+- **Geri tuşu:** odaktaki sekmede geri gider. Geçmiş bittiğinde o bölmenin başlangıç sayfasını gösterir.
 - **Yeni sekme:** arama kutusu, site simgeli kısayollar (uzun bas: düzenle/sil), sık girilen siteler için öneri, "kaldığın yerden" sekmeleri
 - **Güncelleme:** yeni sürümleri bu depodan denetler, SHA-256 doğrulayıp kurar
 - **Klavye kısayolları** (Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+F ve diğerleri)
@@ -35,3 +36,9 @@ En son APK'yı [Sürümler](../../releases) sayfasından indirip kurun. Android 
 ```
 
 İmzalı sürüm derlemek için kök dizine `keystore.properties` koyun (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Bu dosya yoksa sürüm derlemesi hata ayıklama anahtarıyla imzalanır.
+
+GitHub sürümüne imzalı APK ile aynı adlı `.sha256` dosyasını ekleyin. Örneğin `gezer.apk` için `sha256sum gezer.apk > gezer.apk.sha256` ile dosyayı üretin. Uygulama, eşleşen doğrulama dosyası bulunan APK’ları kabul eder.
+
+GitHub Actions’taki **Android sürüm derlemesi**, birim testlerini çalıştırıp imzasız APK üretir. Bu çıktı, yayın anahtarıyla yerelde imzalanarak GitHub Releases’a yüklenir.
+
+Fold ölçümleri için Deneme APK’sı kurulu cihazda `bash araclar/fold-performans.sh` üç soğuk açılış ölçer. Aynı betik `sekme-secici`, `yirmi-sekme` ve `katlama` senaryolarında kare sürelerini, takılan kareleri ve bellek kullanımını raporlar.

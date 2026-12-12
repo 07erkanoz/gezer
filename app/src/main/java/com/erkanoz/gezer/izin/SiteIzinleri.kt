@@ -10,6 +10,7 @@ data class SiteIzni(val koken: String, val tur: String, val izin: Boolean) {
         MIKROFON -> "Mikrofon"
         KONUM -> "Konum"
         KORUMALI -> "Korumalı içerik"
+        UCUNCU_TARAF_CEREZ -> "Üçüncü taraf çerezleri"
         else -> tur
     }
     companion object {
@@ -17,6 +18,7 @@ data class SiteIzni(val koken: String, val tur: String, val izin: Boolean) {
         const val MIKROFON = "mikrofon"
         const val KONUM = "konum"
         const val KORUMALI = "korumali"
+        const val UCUNCU_TARAF_CEREZ = "ucuncuTarafCerez"
     }
 }
 

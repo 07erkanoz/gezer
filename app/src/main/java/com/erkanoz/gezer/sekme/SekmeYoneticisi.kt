@@ -3,6 +3,13 @@ package com.erkanoz.gezer.sekme
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.PixelCopy
+import android.view.Window
+import android.view.WindowManager
 import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -13,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
+
+private const val ONIZLEME_OLCEGI = 0.35f
 
 /**
  * Açık sekmeler ve iki bölmeli görünüm.
@@ -26,11 +35,15 @@ import org.json.JSONObject
  * Kayıtlı sekme çifti (çalışma alanı): iki sayfa, sol–sağ sırası, bölme oranı ve sabit bölme.
  * Örn. "Dava dosyası + UYAP evrakı". Tek dokunuşla aynı düzen geri gelir.
  */
+data class CalismaSekmesi(val adres: String, val baslik: String)
+
 data class SekmeCifti(
     val id: Long, val ad: String,
     val sol: String, val solBaslik: String,
     val sag: String, val sagBaslik: String,
     val oran: Float, val sabitSol: Boolean, val sabitSag: Boolean,
+    val sabit: Boolean = false,
+    val ekSekmeler: List<CalismaSekmesi> = emptyList(),
 )
 
 class SekmeYoneticisi(private val tercihler: SharedPreferences) {
@@ -45,8 +58,6 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     var yanId: Long?
         get() = _yanId
         private set(v) { val eski = _yanId; if (v != eski) { if (eski != null) cikanOnizleme(eski, v); _yanId = v } }
-    private var sonOnizleme = -1L to 0L
-
     private fun cikanOnizleme(eski: Long, yeni: Long?) {
         if (eski == yeni || eski == _etkinId && eski == _yanId) return
         val s = sekmeler.firstOrNull { it.id == eski } ?: return
@@ -80,6 +91,7 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     /** Yeni sekme. `yanBolmede`: sağ bölmede açılır ve odak oraya geçer. */
     // ── SEKME ÇİFTLERİ ──
     val ciftler = mutableStateListOf<SekmeCifti>()
+    val siraliCiftler: List<SekmeCifti> get() = ciftler.sortedByDescending { it.sabit }
 
     private fun sekmeAdresi(s: Sekme) = s.webView?.url ?: s.adres
 
@@ -90,8 +102,10 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         if (sol.gizli || sag.gizli) return null
         val adi = ad.trim().ifBlank { "${sol.alan.ifBlank { "Sayfa" }} + ${sag.alan.ifBlank { "Sayfa" }}" }.take(60)
         val eski = ciftler.indexOfFirst { it.ad.equals(adi, ignoreCase = true) }
-        val c = SekmeCifti(if (eski >= 0) ciftler[eski].id else System.currentTimeMillis(), adi,
-            sekmeAdresi(sol), sol.gorunenBaslik, sekmeAdresi(sag), sag.gorunenBaslik, bolmeOrani, sol.sabit, sag.sabit)
+        val onceki = ciftler.getOrNull(eski)
+        val c = SekmeCifti(onceki?.id ?: System.currentTimeMillis(), adi,
+            sekmeAdresi(sol), sol.gorunenBaslik, sekmeAdresi(sag), sag.gorunenBaslik, bolmeOrani, sol.sabit, sag.sabit,
+            sabit = onceki?.sabit == true, ekSekmeler = onceki?.ekSekmeler.orEmpty())
         if (eski >= 0) ciftler[eski] = c else ciftler.add(0, c)
         ciftleriYaz()
         return c
@@ -101,7 +115,7 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
      * Çifti aç. Adresi zaten açık olan sekme yeniden kullanılır (sayfa yeniden yüklenmez,
      * kaydırma yeri korunur); yoksa arka planda açılır.
      */
-    fun ciftAc(c: SekmeCifti) {
+    fun ciftAc(c: SekmeCifti, sagOdakli: Boolean = false) {
         fun bulYaDaAc(adres: String, haric: Long?): Sekme =
             sekmeler.firstOrNull { !it.gizli && it.id != haric && sekmeAdresi(it) == adres }
                 ?: sekmeler.firstOrNull { !it.gizli && it.id != haric && sekmeAdresi(it).substringBefore('#') == adres.substringBefore('#') }
@@ -110,11 +124,17 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         val sol = bulYaDaAc(c.sol, null)
         val sag = bulYaDaAc(c.sag, sol.id)
         _buyuk = 0
-        etkinId = sol.id; yanId = sag.id; odakYan = false
+        etkinId = sol.id; yanId = sag.id; odakYan = sagOdakli
         bolmeOrani = c.oran.coerceIn(0.2f, 0.8f)
         sol.sabit = c.sabitSol; sag.sabit = c.sabitSag
         val simdi = System.currentTimeMillis()
         sol.sonKullanim = simdi; sag.sonKullanim = simdi
+        c.ekSekmeler.forEach { ek ->
+            if (ek.adres.substringBefore('#') != c.sol.substringBefore('#') &&
+                ek.adres.substringBefore('#') != c.sag.substringBefore('#') && calismaAdresiMi(ek.adres)) {
+                bulYaDaAc(ek.adres, null).let { if (it.baslik.isBlank()) it.baslik = ek.baslik }
+            }
+        }
         // Sıra kaydedildiği an en üste: başlangıç sayfasında son kullanılan önde.
         ciftler.indexOfFirst { it.id == c.id }.takeIf { it > 0 }?.let { ciftler.add(0, ciftler.removeAt(it)); ciftleriYaz() }
         kaydet()
@@ -122,10 +142,33 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
 
     fun ciftSil(c: SekmeCifti) { ciftler.removeAll { it.id == c.id }; ciftleriYaz() }
 
+    fun ciftSabitle(id: Long, sabit: Boolean) {
+        val i = ciftler.indexOfFirst { it.id == id }
+        if (i < 0 || ciftler[i].sabit == sabit) return
+        ciftler[i] = ciftler[i].copy(sabit = sabit)
+        ciftleriYaz()
+    }
+
     fun ciftAdlandir(c: SekmeCifti, ad: String) {
         val i = ciftler.indexOfFirst { it.id == c.id }
         if (i >= 0 && ad.isNotBlank()) { ciftler[i] = ciftler[i].copy(ad = ad.trim().take(60)); ciftleriYaz() }
     }
+
+    fun ciftAdaylari(c: SekmeCifti): List<CalismaSekmesi> =
+        (sekmeler.filter { !it.gizli }.map { CalismaSekmesi(sekmeAdresi(it), it.gorunenBaslik) } + c.ekSekmeler)
+            .filter { calismaAdresiMi(it.adres) && it.adres.substringBefore('#') != c.sol.substringBefore('#') &&
+                it.adres.substringBefore('#') != c.sag.substringBefore('#') }.distinctBy { it.adres }
+
+    fun ciftSekmeleriniKaydet(c: SekmeCifti, secilenler: Set<String>) {
+        val i = ciftler.indexOfFirst { it.id == c.id }
+        if (i < 0) return
+        val mevcut = ciftler[i]
+        ciftler[i] = mevcut.copy(ekSekmeler = ciftAdaylari(mevcut).filter { it.adres in secilenler }.take(30))
+        ciftleriYaz()
+    }
+
+    private fun calismaAdresiMi(adres: String) =
+        adres.startsWith("https://") || adres.startsWith("http://") || yerelArsiv(adres)
 
     /** Ekrandaki iki bölme bir kayıtlı çiftle aynı mı (yerleşim panelinde "kayıtlı" göstermek için). */
     fun ekrandakiCift(): SekmeCifti? {
@@ -139,7 +182,8 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         ciftler.forEach { c ->
             d.put(JSONObject().put("id", c.id).put("ad", c.ad).put("sol", c.sol).put("solB", c.solBaslik)
                 .put("sag", c.sag).put("sagB", c.sagBaslik).put("oran", c.oran.toDouble())
-                .put("sabitSol", c.sabitSol).put("sabitSag", c.sabitSag))
+                .put("sabitSol", c.sabitSol).put("sabitSag", c.sabitSag).put("sabit", c.sabit)
+                .put("ekSekmeler", JSONArray(c.ekSekmeler.map { JSONObject().put("adres", it.adres).put("baslik", it.baslik) })))
         }
         tercihler.edit().putString("ciftler", d.toString()).apply()
     }
@@ -148,9 +192,15 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         val d = runCatching { JSONArray(tercihler.getString("ciftler", "[]")) }.getOrNull() ?: return
         for (i in 0 until d.length()) {
             val o = d.optJSONObject(i) ?: continue
+            val ekler = o.optJSONArray("ekSekmeler")
+            val ekSekmeler = (0 until (ekler?.length() ?: 0).coerceAtMost(30)).mapNotNull { j ->
+                val ek = ekler?.optJSONObject(j) ?: return@mapNotNull null
+                val adres = ek.optString("adres").takeIf(::calismaAdresiMi) ?: return@mapNotNull null
+                CalismaSekmesi(adres, ek.optString("baslik").take(240))
+            }
             ciftler.add(SekmeCifti(o.optLong("id"), o.optString("ad"), o.optString("sol"), o.optString("solB"),
                 o.optString("sag"), o.optString("sagB"), o.optDouble("oran", 0.5).toFloat(),
-                o.optBoolean("sabitSol"), o.optBoolean("sabitSag")))
+                o.optBoolean("sabitSol"), o.optBoolean("sabitSag"), sabit = o.optBoolean("sabit"), ekSekmeler = ekSekmeler))
         }
     }
 
@@ -166,8 +216,11 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     }
 
     fun yeni(adres: String = "", goster: Boolean = true, yanBolmede: Boolean = false, gizli: Boolean = false): Sekme {
-        // Ayrı profil yoksa gizli sekme normal oturumun çerezlerini paylaşırdı: açılmaz, normal sekme açılır ve söylenir.
-        val gizli = if (gizli && !gizliDestekli) { gizliDesteklenmiyor?.invoke(); false } else gizli
+        // Ayrı profil yoksa bağlantıyı normal profilde yükleme.
+        if (gizli && !gizliDestekli) {
+            gizliDesteklenmiyor?.invoke()
+            return yeni(goster = goster, yanBolmede = yanBolmede)
+        }
         val s = Sekme(++sonId, adres, gizli)
         // Bir gruptaki sayfadan açılan bağlantı aynı gruba girer (boş yeni sekme girmez).
         if (!gizli && adres.isNotBlank()) s.grup = odakta?.takeIf { !it.gizli }?.grup
@@ -186,7 +239,8 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
      * KARŞI bölmesine konur ve odak oraya geçer; açan sayfa (ör. dava dosyası) yerinde kalır.
      */
     fun karsiBolmeyeKoy(s: Sekme, kaynak: Sekme?) {
-        if (!bolunmus || kaynak == null) { goster(s); return }
+        if (kaynak == null) { goster(s); return }
+        if (!bolunmus && kaynak.id != etkinId) { goster(s); return }
         if (kaynak.id == yanId) { onizlemeAl(etkin); etkinId = s.id; odakYan = false }
         else { onizlemeAl(yan); yanId = s.id; odakYan = true }
         kaydet()
@@ -211,6 +265,15 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     /** Dokunulan bölmeye odaklan (WebView'e dokunuş). */
     fun bolmeyeOdaklan(s: Sekme) {
         if (s.id == yanId) odakYan = true else if (s.id == etkinId) odakYan = false
+    }
+
+    fun odaktaBaslangicaDon() {
+        val s = odakta ?: return
+        if (s.baslangicSayfasi) return
+        val bos = sekmeler.firstOrNull {
+            it.baslangicSayfasi && it.gizli == s.gizli && it.id != etkinId && it.id != yanId
+        }
+        if (bos != null) { goster(bos); kaydet() } else yeni(gizli = s.gizli)
     }
 
     fun kapat(s: Sekme, arsive: Boolean = false) {
@@ -301,19 +364,30 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
      * şu an odaktaki sekme kalır (o da aynı sekmeyse başka biri ya da boş sekme).
      */
     fun yanYanaYerlestir(s: Sekme, solda: Boolean) {
-        onizlemeAl(odakta)
         val oteki = listOf(odakta, etkin, yan).firstOrNull { it != null && it.id != s.id }
             ?: sekmeler.firstOrNull { it.id != s.id }
             ?: Sekme(++sonId, "").also { sekmeler.add(it) }
-        if (solda) { etkinId = s.id; yanId = oteki.id; odakYan = false }
-        else { etkinId = oteki.id; yanId = s.id; odakYan = true }
+        if (solda) ikiSekmeyiYerlestir(s, oteki, sagOdakli = false)
+        else ikiSekmeyiYerlestir(oteki, s, sagOdakli = true)
+    }
+
+    fun ikiSekmeyiYerlestir(sol: Sekme, sag: Sekme, sagOdakli: Boolean = false) {
+        if (sol.id == sag.id || sol !in sekmeler || sag !in sekmeler) return
+        onizlemeAl(odakta)
+        buyuk = 0
+        etkinId = sol.id
+        yanId = sag.id
+        odakYan = sagOdakli
         kaydet()
     }
 
     /** Bağlantıyı öteki bölmede aç; bölme yoksa yan bölme kurulur. */
     fun karsiBolmedeAc(kaynak: Sekme, adres: String) {
         val karsi = when (kaynak.id) { etkinId -> yan; yanId -> etkin; else -> null }
-        if (karsi != null) { ac(karsi, adres); bolmeyeOdaklan(karsi) } else yeni(adres, yanBolmede = true)
+        if (karsi?.gizli == kaynak.gizli) {
+            ac(karsi, adres)
+            bolmeyeOdaklan(karsi)
+        } else karsiBolmeyeKoy(yeni(adres, goster = false, gizli = kaynak.gizli), kaynak)
     }
 
     fun yanYanaKapat() {
@@ -435,8 +509,33 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
     }
 
     fun ac(s: Sekme, adres: String) {
+        s.pdfGecmisi.clear()
+        s.uykuKaydirma = 0
+        s.uykuDurumu = null
         s.adres = adres
         if (s.webView == null) { s.bekleyenAdres = adres; hazirla(s) } else s.webView?.loadUrl(adres)
+    }
+
+    fun pdfIlerle(s: Sekme, adres: String) {
+        if (s.adres.substringBefore('#') != adres.substringBefore('#')) {
+            s.pdfGecmisi.add(s.adres)
+            if (s.pdfGecmisi.size > 20) s.pdfGecmisi.removeAt(0)
+        }
+        s.adres = adres
+        s.kurulumNo++
+        kaydet()
+    }
+
+    fun pdfGeri(s: Sekme): Boolean {
+        while (s.pdfGecmisi.isNotEmpty()) {
+            val adres = s.pdfGecmisi.removeAt(s.pdfGecmisi.lastIndex)
+            if (!yerelArsiv(adres)) continue
+            s.adres = adres
+            s.kurulumNo++
+            kaydet()
+            return true
+        }
+        return false
     }
 
     /** Sekme geçişindeki küçük resim için sayfanın anlık görüntüsü. */
@@ -444,11 +543,10 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         val wv = s?.webView ?: return
         if (wv.width <= 0 || wv.height <= 0) return
         // Aynı sekme art arda (ör. hem açık çağrı hem ekrandan çıkış) iki kez çizilmesin.
-        val simdi = android.os.SystemClock.uptimeMillis()
-        if (sonOnizleme.first == s.id && simdi - sonOnizleme.second < 400) return
-        sonOnizleme = s.id to simdi
+        val simdi = SystemClock.uptimeMillis()
+        if (s.onizleme != null && simdi - s.onizlemeZamani < 400) return
         runCatching {
-            val olcek = 0.35f
+            val olcek = ONIZLEME_OLCEGI
             val bmp = Bitmap.createBitmap((wv.width * olcek).toInt().coerceAtLeast(1),
                 (wv.height * olcek).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
             val c = Canvas(bmp)
@@ -456,7 +554,33 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
             c.translate(-wv.scrollX.toFloat(), -wv.scrollY.toFloat())
             wv.draw(c)
             s.onizleme = bmp.asImageBitmap()
+            s.onizlemeZamani = simdi
         }
+    }
+
+    /** Seçici açıldığında görünür sayfayı yeniden çizdirmeden pencerenin mevcut karesini kopyala. */
+    fun gorunenOnizlemeyiAl(pencere: Window, s: Sekme?) {
+        val wv = s?.webView ?: return
+        if (!wv.isAttachedToWindow || s.gizli || pencere.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return
+        val alan = Rect()
+        if (!wv.getGlobalVisibleRect(alan)) return
+        // getGlobalVisibleRect kök görünüm koordinatı verir; PixelCopy pencere koordinatı bekler.
+        val kok = wv.rootView
+        val konum = IntArray(2).also { kok.getLocationInWindow(it) }
+        alan.offset(konum[0], konum[1])
+        val adres = wv.url
+        val simdi = SystemClock.uptimeMillis()
+        val olcek = ONIZLEME_OLCEGI
+        val bmp = Bitmap.createBitmap((alan.width() * olcek).toInt().coerceAtLeast(1),
+            (alan.height() * olcek).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        runCatching {
+            PixelCopy.request(pencere, alan, bmp, { sonuc ->
+                if (sonuc == PixelCopy.SUCCESS && s.webView === wv && wv.url == adres && s.onizlemeZamani <= simdi) {
+                    s.onizleme = bmp.asImageBitmap()
+                    s.onizlemeZamani = simdi
+                } else bmp.recycle()
+            }, Handler(Looper.getMainLooper()))
+        }.onFailure { bmp.recycle() }
     }
 
     // ── KALICILIK: yalnız adresler ve düzen; sayfa içeriği WebView'in işidir. ──
@@ -468,7 +592,20 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
         val zamanlar = JSONArray()
         val gruplar = JSONArray()
         val sabitler = JSONArray()
-        kalici.forEach { dizi.put(it.webView?.url ?: it.adres); zamanlar.put(it.sonKullanim); gruplar.put(it.grup ?: ""); sabitler.put(it.sabit) }
+        val kimlikler = JSONArray()
+        val basliklar = JSONArray()
+        val kaydirmalar = JSONArray()
+        val pdfGecmisleri = JSONArray()
+        kalici.forEach {
+            dizi.put(it.webView?.url ?: it.adres)
+            zamanlar.put(it.sonKullanim)
+            gruplar.put(it.grup.orEmpty())
+            sabitler.put(it.sabit)
+            kimlikler.put(it.id)
+            basliklar.put(it.baslik.take(240))
+            kaydirmalar.put(it.uykuKaydirma.takeIf { y -> y > 0 } ?: it.webView?.scrollY ?: 0)
+            pdfGecmisleri.put(JSONArray(it.pdfGecmisi.takeLast(20)))
+        }
         val kapanan = JSONArray()
         kapananlar.forEach { kapanan.put(JSONObject().put("a", it.adres).put("b", it.baslik).put("z", it.zaman).put("r", it.arsiv)) }
         val o = JSONObject()
@@ -476,6 +613,10 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
             .put("zamanlar", zamanlar)
             .put("gruplar", gruplar)
             .put("sabitler", sabitler)
+            .put("kimlikler", kimlikler)
+            .put("basliklar", basliklar)
+            .put("kaydirmalar", kaydirmalar)
+            .put("pdfGecmisleri", pdfGecmisleri)
             .put("kapanan", kapanan)
             .put("etkin", kalici.indexOfFirst { it.id == etkinId })
             .put("yan", kalici.indexOfFirst { it.id == yanId })
@@ -493,13 +634,28 @@ class SekmeYoneticisi(private val tercihler: SharedPreferences) {
             val zamanlar = o.optJSONArray("zamanlar")
             val gruplar = o.optJSONArray("gruplar")
             val sabitler = o.optJSONArray("sabitler")
+            val kimlikler = o.optJSONArray("kimlikler")
+            val basliklar = o.optJSONArray("basliklar")
+            val kaydirmalar = o.optJSONArray("kaydirmalar")
+            val pdfGecmisleri = o.optJSONArray("pdfGecmisleri")
+            val kullanilan = hashSetOf<Long>()
+            sonId = maxOf(sonId, (0 until dizi.length()).maxOfOrNull { kimlikler?.optLong(it) ?: 0L } ?: 0L)
             for (i in 0 until dizi.length()) {
                 // Web sayfaları ve İndirmeler'deki çevrimdışı sayfalar (.mht) geri açılır.
                 val adres = dizi.optString(i).takeIf { it.startsWith("http") || yerelArsiv(it) }.orEmpty()
-                sekmeler.add(Sekme(++sonId, adres).apply {
+                val id = kimlikler?.optLong(i)?.takeIf { it > 0 && kullanilan.add(it) } ?: (++sonId).also { kullanilan.add(it) }
+                sekmeler.add(Sekme(id, adres).apply {
                     zamanlar?.optLong(i)?.takeIf { it > 0 }?.let { sonKullanim = it }
                     grup = gruplar?.optString(i)?.takeIf { it.isNotBlank() }
                     sabit = sabitler?.optBoolean(i) == true
+                    if (adres.isNotBlank()) {
+                        baslik = basliklar?.optString(i).orEmpty()
+                        uykuKaydirma = kaydirmalar?.optInt(i)?.coerceAtLeast(0) ?: 0
+                        val pdfler = pdfGecmisleri?.optJSONArray(i)
+                        if (pdfler != null) repeat(pdfler.length().coerceAtMost(20)) { j ->
+                            pdfler.optString(j).takeIf { it.startsWith("gezer-pdf:") && yerelArsiv(it) }?.let(pdfGecmisi::add)
+                        }
+                    }
                 })
             }
             o.optJSONArray("kapanan")?.let { k ->

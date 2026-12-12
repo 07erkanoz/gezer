@@ -30,6 +30,7 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var geriGidebilir by mutableStateOf(false)
     var ileriGidebilir by mutableStateOf(false)
     var onizleme by mutableStateOf<ImageBitmap?>(null)
+    var onizlemeZamani: Long = 0
     /** Sayfanın üst ve alt kenarındaki renk (ARGB; 0: bilinmiyor): yüzen cam bu renge boyanır. */
     var renkUst by mutableIntStateOf(0)
     var renkAlt by mutableIntStateOf(0)
@@ -46,6 +47,7 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var uyuyor by mutableStateOf(false)
     var uykuDurumu: android.os.Bundle? = null
     var uykuKaydirma = 0
+    val pdfGecmisi = mutableListOf<String>()
     /** Bölme sabit: bu sayfada dokunulan bağlantılar karşı bölmede açılır, bu sayfa yerinde kalır. */
     var sabit by mutableStateOf(false)
     /** Sayfada sesli bir video oynuyor mu (yüzen pencere için) ve videonun en/boy oranı. */
@@ -61,8 +63,6 @@ class Sekme(val id: Long, ilkAdres: String, val gizli: Boolean = false) {
     var kaymaSabit = false
     /** Bu dokunuşta sayfa en üstten taştı mı (yalnız o zaman çekiş yenilemeye sayılır). */
     var usttenTasti = false
-    /** Başka uygulamadan açıldı: geçmişi bitince geri tuşu sekmeyi kapatıp o uygulamaya döner. */
-    var disaridan = false
     /** Son dokunuşla başlayan gezinmenin zamanı: hemen ardından gelen yönlendirmeler de dokunuştan sayılır. */
     var dokunusZamani = 0L
 

@@ -133,10 +133,11 @@ import com.erkanoz.gezer.uyap.UyapDonus
 import kotlin.math.abs
 
 /** Gezer'in açılır panelleri. SEKMELER: küçük sekme seçici. */
-enum class Panel { YOK, SEKMELER, INDIRMELER, KASA, YERIMLERI, GORUNUM, GECMIS, KOLEKSIYONLAR }
+enum class Panel { YOK, SEKMELER, INDIRMELER, KASA, YERIMLERI, GORUNUM, GECMIS, KOLEKSIYONLAR, ALINTILAR }
 
 class ArayuzDurumu {
     var panel by mutableStateOf(Panel.YOK)
+    var yaninaSekmeSec by mutableStateOf<Long?>(null)
     /** Sekme seçiciden sürüklenen sekme ve parmağın kök koordinatlardaki yeri. */
     var suruklenen by mutableStateOf<Sekme?>(null)
     var surukKonum by mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
@@ -144,10 +145,12 @@ class ArayuzDurumu {
     var koleksiyonaEkle by mutableStateOf<Sekme?>(null)
     /** Adres çubuğuna odaklan (Ctrl+L). Sayaç: her artışta bir kez. */
     var adreseOdaklan by mutableIntStateOf(0)
+    var islenenAdresOdagi = 0
     /** Adres çubuğuna yazılıyor mu (klavye adres için açıksa çubuk gizlenmez). */
     var adresOdakli by mutableStateOf(false)
     /** Açık QR penceresinin adresi. */
     var qr by mutableStateOf<String?>(null)
+    var siteDenetimi by mutableStateOf<Pair<Long, String>?>(null)
     /** İki bölme yerleşim paneli (Windows döşeme gibi) açık mı. */
     var yerlesim by mutableStateOf(false)
 
@@ -217,6 +220,7 @@ fun gorunenAdres(adres: String): String = adres
 fun AdresCubugu(
     e: MainActivity, sekme: Sekme?, modifier: Modifier = Modifier, yukseklik: Dp = 40.dp,
     etiket: String? = null, sekmeleriAc: (() -> Unit)? = null, zemin: Color = Renk.Panel2,
+    anaSayfada: Boolean = false,
 ) {
     val odak = LocalFocusManager.current
     var odakli by remember { mutableStateOf(false) }
@@ -266,14 +270,21 @@ fun AdresCubugu(
 
     val odakIstek = remember { androidx.compose.ui.focus.FocusRequester() }
     val istek = e.ui.adreseOdaklan
-    androidx.compose.runtime.LaunchedEffect(istek) { if (istek > 0) runCatching { odakIstek.requestFocus() } }
+    androidx.compose.runtime.LaunchedEffect(istek) {
+        if (istek != e.ui.islenenAdresOdagi && runCatching { odakIstek.requestFocus() }.getOrDefault(false)) {
+            e.ui.islenenAdresOdagi = istek
+        }
+    }
+    val sekil = RoundedCornerShape(if (anaSayfada) 22.dp else yukseklik / 2)
+    val yaziBoyutu = if (anaSayfada) 17.sp else 15.sp
 
     Row(
         modifier
             .height(yukseklik)
-            .clip(RoundedCornerShape(50))
+            .clip(sekil)
             .background(if (odakli) Renk.Panel else zemin)
-            .border(if (odakli) 1.5.dp else 0.dp, if (odakli) Renk.Yazi.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(50))
+            .border(if (odakli) 1.5.dp else if (anaSayfada) 1.dp else 0.dp,
+                if (odakli) Renk.Yazi.copy(alpha = 0.35f) else if (anaSayfada) Renk.Cizgi else Color.Transparent, sekil)
             .pointerInput(sekme?.id, odakli) {
                 if (odakli) return@pointerInput
                 detectHorizontalDragGestures(
@@ -290,12 +301,21 @@ fun AdresCubugu(
     ) {
         // VPN açıkken kilit yerine VPN kilidi (yeşil): trafiğin VPN'den geçtiği bir bakışta görünsün.
         val vpn = e.vpnAcik && !odakli && adres.isNotBlank()
-        Icon(
-            when { odakli || adres.isBlank() -> Icons.Filled.Search; vpn -> Icons.Filled.VpnLock; guvenli -> Icons.Filled.Lock; else -> Icons.Filled.Language },
-            when { vpn -> "VPN açık" + if (guvenli) ", güvenli bağlantı" else ""; guvenli -> "Güvenli bağlantı"; else -> null },
-            tint = if (vpn) Color(0xFF2E9D5B) else Renk.Soluk,
-            modifier = Modifier.size(if (vpn) 16.dp else 15.dp),
-        )
+        val simge = when {
+            odakli || adres.isBlank() -> Icons.Filled.Search
+            vpn -> Icons.Filled.VpnLock
+            guvenli -> Icons.Filled.Lock
+            else -> Icons.Filled.Language
+        }
+        val simgeRengi = if (vpn) Color(0xFF2E9D5B) else Renk.Soluk
+        val site = if (!odakli && !kilitli && sekme != null)
+            remember(adres) { com.erkanoz.gezer.sekme.kokeni(adres) } else null
+        if (site != null && sekme != null) {
+            IkonDugme(simge, if (vpn) "Site bilgisi, VPN açık" else "Site bilgisi",
+                { e.ui.siteDenetimi = sekme.id to site }, boyut = yukseklik, renk = simgeRengi)
+        } else {
+            Icon(simge, null, tint = simgeRengi, modifier = Modifier.size(if (anaSayfada) 22.dp else 15.dp))
+        }
         BasicTextField(
             value = if (odakli) deger else TextFieldValue(kisa),
             onValueChange = {
@@ -312,7 +332,7 @@ fun AdresCubugu(
                 }
             },
             singleLine = true,
-            textStyle = TextStyle(color = Renk.Yazi, fontSize = 15.sp,
+            textStyle = TextStyle(color = Renk.Yazi, fontSize = yaziBoyutu,
                 fontWeight = if (odakli) FontWeight.Normal else FontWeight.Medium,
                 // Dururken alan adı ortada (Safari gibi); yazarken soldan.
                 textAlign = if (odakli) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.Center),
@@ -334,7 +354,7 @@ fun AdresCubugu(
             decorationBox = { ic ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if ((odakli && deger.text.isEmpty()) || (!odakli && adres.isBlank()))
-                        Text("Ara veya adres yaz", color = Renk.Soluk, fontSize = 15.sp, maxLines = 1)
+                        Text("Ara veya adres yaz", color = Renk.Soluk, fontSize = yaziBoyutu, maxLines = 1)
                     ic()
                 }
             },
@@ -370,6 +390,7 @@ fun AdresCubugu(
                     paylas = { e.paylas(adres, sekme?.baslik.orEmpty()); odak.clearFocus() })
             }
         } else {
+            if (anaSayfada) IkonDugme(Icons.Filled.Mic, "Sesle ara", { e.sesliAra() }, boyut = 48.dp, renk = Renk.Soluk)
             if (etiket != null)
                 Text(etiket, color = Renk.Soluk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp)).background(Renk.Panel)
@@ -563,7 +584,10 @@ fun SayfaAlani(e: MainActivity, sekme: Sekme, modifier: Modifier = Modifier) {
     val baslangic = sekme.adres.isBlank() && sekme.webView == null
     // Yeni sekmede zemin yok: duvar kâğıdı (kökte ya da bölmede) görünsün.
     if (sekme.gizli && e.gizliKilitli) { GizliKilitEkrani(e, modifier); return }
-    if (PdfAdres.mi(sekme.adres)) { PdfIcerik(e, sekme, modifier); return }
+    if (PdfAdres.mi(sekme.adres)) {
+        androidx.compose.runtime.key(sekme.kurulumNo) { PdfIcerik(e, sekme, modifier) }
+        return
+    }
     Box(modifier.background(if (baslangic) Color.Transparent else Renk.Beyaz)) {
         if (baslangic) BaslangicSayfasi(e, sekme, Modifier.fillMaxSize())
         else WebIcerik(e, sekme, Modifier.fillMaxSize())
@@ -886,7 +910,7 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
                         e.bildir(if (s.sabit) "Sabitlendi: bu sayfadaki bağlantılar yan bölmede açılacak." else "Sabitleme kaldırıldı.")
                     })
                     Kutucuk(Icons.Outlined.SpaceDashboard, "Çalışma alanı", onClick = kapat { ui.yerlesim = true })
-                    Kutucuk(Icons.Outlined.FormatQuote, "Alıntılar", onClick = kapat { ui.koleksiyonaEkle = null; ui.panel = Panel.KOLEKSIYONLAR })
+                    Kutucuk(Icons.Outlined.FormatQuote, "Alıntılar", onClick = kapat { ui.panel = Panel.ALINTILAR })
                 }
                 satir {
                     Kutucuk(Icons.Outlined.OfflinePin, "Çevrimdışı", onClick = kapat { e.motor.cevrimdisiKaydet(s) })
@@ -897,20 +921,18 @@ fun MenuDugmesi(e: MainActivity, ui: ArayuzDurumu, boyut: Dp = 44.dp, zemin: Col
             }
             androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Renk.Cizgi)
             satir {
-                // Ekranda gerçekten tam ekran mı (menüden ya da "sayfada durum çubuğunu gizle" ayarından)?
-                // Çıkış ikisini birden kapatır: saat/pil çubuğu döner, sayfa çentiğin altından başlar.
-                val tamEkranda = e.tamEkranKipi || (e.app.ayarlar.durumGizle && sayfa)
+                val tamEkranda = e.app.ayarlar.durumGizle
                 Kutucuk(if (tamEkranda) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                     if (tamEkranda) "Tam ekr. çık" else "Tam ekran", secili = tamEkranda,
                     onClick = kapat {
-                        if (tamEkranda) { e.tamEkranKipi = false; e.app.ayarlar.durumGizleSec(false) }
-                        else if (sayfa) e.app.ayarlar.durumGizleSec(true) else e.tamEkranKipi = true
+                        e.app.ayarlar.durumGizleSec(!tamEkranda)
                     })
                 if (e.genisEkran) Kutucuk(Icons.Outlined.VerticalSplit, "Yerleşim", secili = e.sekmeler.bolunmus,
                     onClick = kapat { ui.yerlesim = true })
                 if (e.genisEkran && e.sekmeler.bolunmus) Kutucuk(Icons.Outlined.SwapHoriz, "Yer değiştir", onClick = kapat { e.sekmeler.bolmeleriDegistir() })
                 else if (e.sekmeler.kapananlar.isNotEmpty()) Kutucuk(Icons.Outlined.Restore, "Geri aç", onClick = kapat { e.sekmeler.geriAc() })
                 if (sayfa && s != null) Kutucuk(Icons.Outlined.AddToHomeScreen, "Uygulama yap", onClick = kapat { e.uygulamaYap(s) })
+                if (!sayfa) Kutucuk(Icons.Outlined.FormatQuote, "Alıntılar", onClick = kapat { ui.panel = Panel.ALINTILAR })
             }
         }
         }
@@ -952,8 +974,8 @@ private fun YaziBoyutuSatiri(e: MainActivity, s: Sekme) {
 @Composable
 fun GeriDugmesi(e: MainActivity, boyut: Dp = 48.dp, zemin: Color = Color.Transparent) {
     val s = e.sekmeler.odakta
-    IkonDugme(Icons.AutoMirrored.Filled.ArrowBack, "Geri", { s?.webView?.goBack() }, boyut = boyut, zemin = zemin,
-        etkin = s?.geriGidebilir == true)
+    IkonDugme(Icons.AutoMirrored.Filled.ArrowBack, "Geri", e::tarayicidaGeri, boyut = boyut, zemin = zemin,
+        etkin = s != null && !s.baslangicSayfasi)
 }
 
 @Composable
@@ -982,7 +1004,7 @@ fun QrPenceresi(e: MainActivity, adres: String, kapat: () -> Unit) {
             b.asImageBitmap()
         }.getOrNull()
     }
-    androidx.compose.material3.AlertDialog(
+    GezerUyariPenceresi(
         onDismissRequest = kapat,
         title = { Text("Sayfanın QR kodu") },
         text = {

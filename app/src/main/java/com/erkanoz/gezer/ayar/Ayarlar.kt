@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.erkanoz.gezer.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -118,7 +119,7 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun sayfaKoyuSec(b: Boolean) { sayfaKoyu = b; t.edit().putBoolean("sayfaKoyu", b).apply() }
 
-    /** Sayfa açıkken durum ve gezinme çubukları gizli kalsın (kaydırmayla değişmez). */
+    /** Tarayıcı tam ekranı: ana sayfa ve paneller de aynı sistem çubuğu tercihini kullanır. */
     var durumGizle by mutableStateOf(t.getBoolean("durumGizle", true))
         private set
     fun durumGizleSec(b: Boolean) { durumGizle = b; t.edit().putBoolean("durumGizle", b).apply() }
@@ -134,6 +135,14 @@ class Ayarlar(private val ctx: Context) {
         private set
     fun acilistaBaslangicSec(b: Boolean) { acilistaBaslangic = b; t.edit().putBoolean("acilistaBaslangic", b).apply() }
 
+    var yeniAnaSayfa by mutableStateOf(t.getBoolean("yeniAnaSayfa", BuildConfig.BUILD_TYPE == "preview"))
+        private set
+    fun yeniAnaSayfaSec(b: Boolean) { yeniAnaSayfa = b; t.edit().putBoolean("yeniAnaSayfa", b).apply() }
+
+    var kompaktAnaSayfa by mutableStateOf(t.getBoolean("kompaktAnaSayfa", BuildConfig.BUILD_TYPE == "preview"))
+        private set
+    fun kompaktAnaSayfaSec(b: Boolean) { kompaktAnaSayfa = b; t.edit().putBoolean("kompaktAnaSayfa", b).apply() }
+
     /** Dokunulan bağlantıyı açan bir uygulama varsa (Play Store, YouTube, Maps...) o uygulamada aç (Chrome gibi). */
     var uygulamadaAc by mutableStateOf(t.getBoolean("uygulamadaAc", true))
         private set
@@ -143,6 +152,13 @@ class Ayarlar(private val ctx: Context) {
     var aramaOnerileri by mutableStateOf(t.getBoolean("aramaOnerileri", true))
         private set
     fun aramaOnerileriSec(b: Boolean) { aramaOnerileri = b; t.edit().putBoolean("aramaOnerileri", b).apply() }
+
+    var androidOtomatikDoldur by mutableStateOf(t.getBoolean("androidOtomatikDoldur", false))
+        private set
+    fun androidOtomatikDoldurSec(b: Boolean) {
+        androidOtomatikDoldur = b
+        t.edit().putBoolean("androidOtomatikDoldur", b).apply()
+    }
 
     /** Yüzen indirme simgesi: indirme sürerken sayfanın üstünde ilerlemeyi gösterir. */
     var indirmeSimgesi by mutableStateOf(t.getBoolean("indirmeSimgesi", true))

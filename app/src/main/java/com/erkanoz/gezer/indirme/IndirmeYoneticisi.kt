@@ -112,12 +112,13 @@ class IndirmeYoneticisi(private val ctx: Context) {
     }
 
     /** Gezer'in kendi ürettiği dosya (ekran görüntüsü vb.) bitmiş indirme olarak eklenir. */
-    suspend fun yerelEkle(ad: String, tur: String, kaynak: String, yaz: (File) -> Unit): Indirme? {
+    suspend fun yerelEkle(ad: String, tur: String, kaynak: String, gizli: Boolean = false, yaz: (File) -> Unit): Indirme? {
         val dosyaAdi = benzersiz(temizAd(ad))
         val f = File(klasor, dosyaAdi)
         val tamam = withContext(Dispatchers.IO) { runCatching { yaz(f) }.isSuccess }
         if (!tamam) return null
         val i = Indirme(System.nanoTime(), "gezer:yerel", dosyaAdi, tur, kaynak, "", System.currentTimeMillis())
+        i.gizli = gizli
         i.toplam = f.length(); i.inen = i.toplam; i.durum = Durum.BITTI
         liste.add(0, i)
         kaydet()

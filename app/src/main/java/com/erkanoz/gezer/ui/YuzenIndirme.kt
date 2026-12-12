@@ -13,11 +13,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -96,7 +94,7 @@ fun YuzenIndirme(e: MainActivity, ust: androidx.compose.ui.unit.Dp, alt: android
         (aktifler.sumOf { it.inen }.toFloat() / aktifler.sumOf { it.toplam }).coerceIn(0f, 1f) else null
     val gosterilenOran by animateFloatAsState(oran ?: 0f, label = "indirmeOrani")
 
-    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(tarayiciKenarPayi())
         .padding(top = ust, bottom = alt)) {
         val yog = LocalDensity.current
         val boy = 46.dp

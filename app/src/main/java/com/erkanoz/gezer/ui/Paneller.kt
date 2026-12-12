@@ -12,9 +12,9 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.focus.focusRequester
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.safeDrawing
 import com.erkanoz.gezer.ayar.TemaSecimi
 import com.erkanoz.gezer.ayar.BaglantiAcma
 import com.erkanoz.gezer.ayar.DUVAR_RENKLERI
@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,12 +64,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -77,6 +81,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,8 +91,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -95,9 +108,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.erkanoz.gezer.MainActivity
+import com.erkanoz.gezer.R
+import com.erkanoz.gezer.yerimi.YerImi
 import com.erkanoz.gezer.girdiyiAdreseCevir
 import com.erkanoz.gezer.indirme.Durum
 import com.erkanoz.gezer.indirme.Indirme
@@ -115,12 +131,12 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
     val gorunur = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
         .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { ui.panel = Panel.YOK }
-        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.Companion.safeDrawing),
+        .windowInsetsPadding(tarayiciKenarPayi()),
         contentAlignment = if (genis) Alignment.Center else Alignment.BottomCenter) {
         androidx.compose.animation.AnimatedVisibility(
             visibleState = gorunur,
-            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260)) { it / 6 } +
-                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(140)) { it / 12 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(110)),
         ) {
         val sekil = if (genis) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         Column(
@@ -139,6 +155,7 @@ fun PanelKatmani(e: MainActivity, ui: ArayuzDurumu, genis: Boolean) {
                 Panel.YERIMLERI -> YerImleriPaneli(e, ui)
                 Panel.GECMIS -> GecmisPaneli(e, ui)
                 Panel.KOLEKSIYONLAR -> KoleksiyonlarPaneli(e, ui)
+                Panel.ALINTILAR -> KoleksiyonlarPaneli(e, ui, yalnizAlintilar = true)
                 Panel.YOK, Panel.SEKMELER -> Unit
             } }
         }
@@ -160,8 +177,9 @@ private fun PanelBasligi(baslik: String, ui: ArayuzDurumu, eylem: @Composable ()
 }
 
 @Composable
-private fun AramaKutusu(deger: String, degisti: (String) -> Unit, ipucu: String, modifier: Modifier = Modifier,
-                        acik: Boolean = false, onGo: (() -> Unit)? = null, seffaf: Boolean = false) {
+internal fun AramaKutusu(deger: String, degisti: (String) -> Unit, ipucu: String, modifier: Modifier = Modifier,
+                        acik: Boolean = false, onGo: (() -> Unit)? = null, seffaf: Boolean = false,
+                        odak: androidx.compose.ui.focus.FocusRequester? = null) {
     Row(
         modifier.height(if (seffaf) 40.dp else 48.dp).clip(RoundedCornerShape(50)).background(if (acik) Renk.Beyaz else if (seffaf) CamIc else Renk.Panel)
             .then(if (acik) Modifier.border(1.dp, Renk.Cizgi, RoundedCornerShape(50)) else Modifier)
@@ -176,7 +194,9 @@ private fun AramaKutusu(deger: String, degisti: (String) -> Unit, ipucu: String,
             keyboardOptions = KeyboardOptions(keyboardType = if (onGo != null) KeyboardType.Uri else KeyboardType.Text,
                 imeAction = if (onGo != null) ImeAction.Go else ImeAction.Search, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onGo = { onGo?.invoke() }),
-            modifier = Modifier.weight(1f).padding(start = 10.dp).semantics { contentDescription = ipucu },
+            modifier = Modifier.weight(1f).padding(start = 10.dp)
+                .then(if (odak != null) Modifier.focusRequester(odak) else Modifier)
+                .semantics { contentDescription = ipucu },
             decorationBox = { ic ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (deger.isEmpty()) Text(ipucu, color = if (acik) Renk.GriYazi else Renk.Pasif, fontSize = 15.sp)
@@ -207,6 +227,12 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
                         fontWeight = if (secili) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
+        }
+        AnahtarSatiri("Yeni ana sayfa düzeni",
+            "Kapattığında klasik ana sayfaya dönersin.", a.yeniAnaSayfa) { a.yeniAnaSayfaSec(it) }
+        if (a.yeniAnaSayfa) AnahtarSatiri("Sade ana sayfa",
+            "Aramayı ve büyük kısayolları öne çıkarır. Sekmeler ve çalışma alanları dokununca açılır.", a.kompaktAnaSayfa) {
+            a.kompaktAnaSayfaSec(it)
         }
         Spacer(Modifier.height(6.dp))
         Text("Başka siteye giden bağlantılar", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -287,8 +313,8 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
             "Sesli bir video oynarken uygulamadan çıkınca video küçük pencerede oynamaya devam eder. Tam ekran videoda çift dokun: 10 sn atla; solda kaydır: parlaklık, sağda: ses; basılı tut: 2× hız.", a.videoYuzen) {
             a.videoYuzenSec(it); e.pipGuncelle()
         }
-        AnahtarSatiri("Sayfalarda durum çubuğunu gizle",
-            "Site açıkken saat ve pil çubuğu gizli kalır; görmek için ekranın üstünden aşağı kaydır.", a.durumGizle) { a.durumGizleSec(it) }
+        AnahtarSatiri("Tam ekran",
+            "Ana sayfa, siteler ve panellerde üstteki saat ve pil çubuğunu gizler. Alt gezinme alanı görünür kalır.", a.durumGizle) { a.durumGizleSec(it) }
         AnahtarSatiri("Sayfaları koyulaştır",
             "Uygulama koyu temadayken siteler de koyu açılır; koyu görünümü olmayanlar koyulaştırılır. Kapalıyken her site kendi açık renginde açılır. Yeni açılan sekmelerde geçerli olur.", a.sayfaKoyu) {
             a.sayfaKoyuSec(it); e.sayfaTemasiniYenile()
@@ -304,6 +330,15 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         }
         yedekKipi?.let { olustur -> YedekParolasi(olustur, kapat = { yedekKipi = null }) { p -> if (olustur) e.yedekOlustur(p) else e.yedektenYukle(p) } }
         Text("Gizlilik", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        var gecmisiTemizle by remember { mutableStateOf(false) }
+        TextButton(
+            onClick = { gecmisiTemizle = true },
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel),
+        ) {
+            Icon(Icons.Filled.History, null, tint = Renk.Yazi, modifier = Modifier.size(20.dp))
+            Text("Geçmişi temizle", color = Renk.Yazi, fontSize = 15.sp, modifier = Modifier.padding(start = 8.dp))
+        }
+        if (gecmisiTemizle) GecmisTemizlemePenceresi(e) { gecmisiTemizle = false }
         AnahtarSatiri("Reklam ve izleyici engelleyici",
             "${java.text.NumberFormat.getIntegerInstance(java.util.Locale.forLanguageTag("tr")).format(e.app.engelleyici.sayi)} reklam ve izleyici alanı. Bir sitede kapatmak için menüde anahtarı kullan.", a.engelle) { a.engelleSec(it) }
         AnahtarSatiri("Gizli sekmeleri kilitle",
@@ -327,6 +362,12 @@ private fun ColumnScope.GorunumPaneli(e: MainActivity, ui: ArayuzDurumu) {
         }
         Text("Bu süre boyunca açılmayan sekmeler kapanır; Geçmiş ekranındaki \"Kapatılan sekmeler\" listesinden geri açılır.",
             color = Renk.Soluk, fontSize = 12.sp)
+        AnahtarSatiri("Android otomatik doldurma",
+            "Normal sekmelerde, sonraki sayfa yüklemesinden itibaren telefonda seçilen şifre yöneticisini kullanır.",
+            a.androidOtomatikDoldur) { secili ->
+            a.androidOtomatikDoldurSec(secili)
+            e.sekmeler.sekmeler.forEach { s -> s.webView?.let { e.motor.otomatikDoldurmaUygula(it, s) } }
+        }
         SiteIzinleri(e)
         Spacer(Modifier.height(24.dp))
     }
@@ -347,7 +388,7 @@ private fun AnahtarSatiri(baslik: String, aciklama: String, acik: Boolean, degis
 /** Sitelere verilen kamera, mikrofon ve konum izinleri; dokununca geri alınır. */
 @Composable
 private fun SiteIzinleri(e: MainActivity) {
-    val izinler = e.app.izinler.liste
+    val izinler = e.app.izinler.liste.filter { it.tur != com.erkanoz.gezer.izin.SiteIzni.UCUNCU_TARAF_CEREZ }
     if (izinler.isEmpty()) return
     Text("Site izinleri", color = Renk.Soluk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
     izinler.forEach { iz ->
@@ -421,17 +462,27 @@ private fun ColumnScope.GecmisPaneli(e: MainActivity, ui: ArayuzDurumu) {
             }
         }
     }
-    if (temizle) AlertDialog(
-        onDismissRequest = { temizle = false },
+    if (temizle) GecmisTemizlemePenceresi(e) { temizle = false }
+}
+
+@Composable
+private fun GecmisTemizlemePenceresi(e: MainActivity, kapat: () -> Unit) {
+    val g = e.app.gecmis
+    val y = e.sekmeler
+    GezerUyariPenceresi(
+        onDismissRequest = kapat,
         title = { Text("Geçmişi temizle") },
         text = {
             Column {
                 val simdi = System.currentTimeMillis()
                 val bugun = java.util.Calendar.getInstance().apply {
-                    set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
                 }.timeInMillis
                 listOf("Son 1 saat" to simdi - 3_600_000L, "Bugün" to bugun, "Tümü" to 0L).forEach { (ad, beri) ->
-                    TextButton(onClick = { g.temizle(beri); temizle = false }, modifier = Modifier.fillMaxWidth()) { Text(ad) }
+                    TextButton(onClick = { g.temizle(beri); kapat() }, modifier = Modifier.fillMaxWidth()) { Text(ad) }
                 }
                 TextButton(onClick = {
                     g.temizle(0L)
@@ -440,12 +491,12 @@ private fun ColumnScope.GecmisPaneli(e: MainActivity, ui: ArayuzDurumu) {
                     android.webkit.WebStorage.getInstance().deleteAllData()
                     y.sekmeler.forEach { it.webView?.clearCache(true) }
                     e.bildir("Geçmiş, çerezler ve önbellek silindi. Sitelerden çıkış yapılmış olabilir.")
-                    temizle = false
+                    kapat()
                 }, modifier = Modifier.fillMaxWidth()) { Text("Tümü + çerezler ve önbellek", color = Renk.TuruncuAcik) }
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = { temizle = false }) { Text("Vazgeç") } },
+        dismissButton = { TextButton(onClick = kapat) { Text("Vazgeç") } },
     )
 }
 
@@ -488,13 +539,13 @@ private fun GecmisSatiri(baslik: String, adres: String, saat: String, ikon: andr
 // ── KOLEKSİYONLAR ve NOTLAR ──────────────────────────────────────────────────
 
 @Composable
-private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
+private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu, yalnizAlintilar: Boolean = false) {
     val k = e.app.koleksiyonlar
-    val eklenecek = ui.koleksiyonaEkle
+    val eklenecek = ui.koleksiyonaEkle.takeUnless { yalnizAlintilar }
     var yeniAd by remember { mutableStateOf("") }
     var acik by remember { mutableStateOf<Long?>(null) }
     var silinecek by remember { mutableStateOf<com.erkanoz.gezer.koleksiyon.Koleksiyon?>(null) }
-    PanelBasligi("Koleksiyonlar", ui)
+    PanelBasligi(if (yalnizAlintilar) "Alıntılar" else "Koleksiyonlar", ui)
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -505,7 +556,7 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Renk.Panel2).padding(14.dp))
         }
-        item {
+        if (!yalnizAlintilar) item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AramaKutusu(yeniAd, { yeniAd = it }, "Yeni koleksiyon adı (ör. dava dosyası)", Modifier.weight(1f))
                 Button(onClick = {
@@ -520,11 +571,11 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }, enabled = yeniAd.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Renk.Yazi, contentColor = Renk.Murekkep)) { Text("Oluştur") }
             }
         }
-        if (k.liste.isEmpty() && eklenecek == null) item {
+        if (!yalnizAlintilar && k.liste.isEmpty() && eklenecek == null) item {
             Text("Bir iş için sayfaları bir araya topla: menüde \"Koleksiyon\" ile eklenir, notlarınla birlikte tek metin olarak paylaşılır.",
                 color = Renk.Soluk, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
         }
-        items(k.liste, key = { "c:${it.id}" }) { kol ->
+        if (!yalnizAlintilar) items(k.liste, key = { "c:${it.id}" }) { kol ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Renk.Panel)) {
                 Row(
                     Modifier.fillMaxWidth().clickable {
@@ -566,8 +617,12 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
                 }
             }
         }
+        if (yalnizAlintilar && k.alintilar.isEmpty()) item {
+            Text("Henüz alıntı yok. Bir web sayfasında metni seçip Alıntıla’ya dokun.", color = Renk.Soluk,
+                fontSize = 14.sp, modifier = Modifier.padding(8.dp))
+        }
         if (k.alintilar.isNotEmpty() && eklenecek == null) {
-            item(key = "alintilar") {
+            if (!yalnizAlintilar) item(key = "alintilar") {
                 Text("Alıntılar · kaynaklarıyla", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 12.dp, start = 4.dp))
             }
@@ -600,7 +655,7 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
             }
         }
         val notlar = k.notlar.values.sortedByDescending { it.zaman }
-        if (notlar.isNotEmpty() && eklenecek == null) {
+        if (!yalnizAlintilar && notlar.isNotEmpty() && eklenecek == null) {
             item(key = "notlar") {
                 Text("Sayfa notları ve vurgular", color = Renk.Soluk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 12.dp, start = 4.dp))
@@ -626,7 +681,7 @@ private fun ColumnScope.KoleksiyonlarPaneli(e: MainActivity, ui: ArayuzDurumu) {
         }
     }
     silinecek?.let { kol ->
-        AlertDialog(
+        GezerUyariPenceresi(
             onDismissRequest = { silinecek = null },
             title = { Text("Koleksiyon silinsin mi?") },
             text = { Text("\"${kol.ad}\" ve içindeki ${kol.ogeler.size} sayfa bağlantısı silinir. Sayfa notları kalır.") },
@@ -796,7 +851,7 @@ private fun ColumnScope.KasaPaneli(e: MainActivity, ui: ArayuzDurumu) {
         }
     }
     silinecek?.let { k ->
-        AlertDialog(
+        GezerUyariPenceresi(
             onDismissRequest = { silinecek = null },
             title = { Text("Giriş silinsin mi?") },
             text = { Text("${alanAdi(k.koken)} · ${k.kullanici.ifBlank { "kullanıcı adı yok" }}\nBu işlem geri alınamaz.") },
@@ -879,9 +934,8 @@ private fun ColumnScope.YerImleriPaneli(e: MainActivity, ui: ArayuzDurumu) {
 fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
     val a = e.app.ayarlar
     if (sekme.gizli) { GizliBaslangic(modifier); return }
-    var metin by remember(sekme.id) { mutableStateOf("") }
-    var kisayolEkle by remember { mutableStateOf(false) }
-    var duzenlenen by remember { mutableStateOf<com.erkanoz.gezer.yerimi.YerImi?>(null) }
+    var kisayolEkle by remember(sekme.id) { mutableStateOf(false) }
+    var duzenlenen by remember(sekme.id) { mutableStateOf<YerImi?>(null) }
     if (kisayolEkle) KisayolPenceresi(e) { kisayolEkle = false }
     duzenlenen?.let { im -> KisayolPenceresi(e, duzenlenecek = im) { duzenlenen = null } }
     val kokte = LocalDuvarKokte.current
@@ -890,7 +944,16 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
         val palet = if (a.duvarVar) camPaleti(a) else LocalPalet.current
         CompositionLocalProvider(LocalPalet provides palet) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val sutun = if (maxWidth >= 600.dp) 6 else 4
+                val genis = maxWidth >= 600.dp
+                val sutun = if (genis) 6 else 4
+                if (LocalSadeAnaSayfa.current) {
+                    SadeAnaSayfa(e, sekme, genis, maxHeight, { kisayolEkle = true }, { duzenlenen = it })
+                    return@BoxWithConstraints
+                }
+                if (a.yeniAnaSayfa) {
+                    YeniAnaSayfa(e, sekme, genis, sutun, { kisayolEkle = true }, { duzenlenen = it })
+                    return@BoxWithConstraints
+                }
                 val ustBosluk = maxHeight * 0.14f
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
@@ -907,34 +970,8 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                     // Kayıtlı sekme çiftleri: tek dokunuşla iki bölmeli düzen geri gelir.
                     CalismaAlanlari(e, kaydedilebilir = false, kapat = {}, modifier = genislik.padding(bottom = 16.dp))
                     Spacer(Modifier.height(8.dp))
-                    val imler = e.app.yerImleri.liste.take(sutun * 3 - 1)
-                    FlowRow(
-                        Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                        maxItemsInEachRow = sutun,
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        imler.forEach { im ->
-                            androidx.compose.runtime.LaunchedEffect(im.adres) { e.app.ikonlar.siteIcin(im.adres) }
-                            var menu by remember { mutableStateOf(false) }
-                            Box(Modifier.weight(1f)) {
-                                HizliErisim(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", im.baslik.ifBlank { alanAdi(im.adres) },
-                                    Modifier.fillMaxWidth(),
-                                    onClick = { e.sekmeler.ac(sekme, im.adres) },
-                                    onLongClick = { menu = true },
-                                    ikon = e.app.ikonlar.ikon(im.adres))
-                                CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text("Yeni sekmede aç") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                        onClick = { menu = false; e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
-                                    DropdownMenuItem(text = { Text("Düzenle") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                                        onClick = { menu = false; duzenlenen = im })
-                                    DropdownMenuItem(text = { Text("Sil") }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                                        onClick = { menu = false; e.app.yerImleri.cikar(im.adres); e.bildir("${im.baslik.ifBlank { alanAdi(im.adres) }} kaldırıldı") })
-                                }
-                            }
-                        }
-                        HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = { kisayolEkle = true }, onLongClick = null)
-                        repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
-                    }
+                    AnaSayfaKisayollari(e, sekme, sutun, sutun * 3 - 1, genislik,
+                        { kisayolEkle = true }, { duzenlenen = it })
                     Spacer(Modifier.height(32.dp))
                     KaldiginYer(e, sekme, genislik)
                     Spacer(Modifier.height(96.dp))
@@ -943,6 +980,303 @@ fun BaslangicSayfasi(e: MainActivity, sekme: Sekme, modifier: Modifier) {
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp), renk = Renk.Soluk, boyut = 44.dp)
             }
         }
+    }
+}
+
+private enum class AnaSayfaBolumu { SON_SEKMELER, CALISMA_ALANLARI }
+
+@Composable
+private fun SadeAnaSayfa(
+    e: MainActivity, sekme: Sekme, genis: Boolean, yukseklik: androidx.compose.ui.unit.Dp,
+    ekle: () -> Unit, duzenle: (YerImi) -> Unit,
+) {
+    val sonSekmeler = KaldiginYerSekmeleri(e, sekme).take(if (genis) 2 else 1)
+    val alanVar = e.sekmeler.ciftler.isNotEmpty()
+    var acikBolum by remember(sekme.id) { mutableStateOf<AnaSayfaBolumu?>(null) }
+    var tumKisayollar by remember(sekme.id) { mutableStateOf(false) }
+    val sutun = if (genis) 5 else 4
+    val sinir = if (tumKisayollar) sutun * 3 - 1 else sutun - 1
+    val kisayolSayisi = minOf(e.app.yerImleri.liste.size, sinir) + 1
+    val doluSutun = minOf(sutun, kisayolSayisi)
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            Modifier.widthIn(max = 540.dp).fillMaxWidth()
+                .padding(top = (yukseklik * 0.07f).coerceIn(20.dp, 68.dp), bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(painterResource(R.drawable.ic_pusula), null, Modifier.size(25.dp), tint = Renk.Yazi)
+                Text("Gezer", Modifier.weight(1f), color = Renk.Yazi, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                IkonDugme(Icons.Filled.Palette, "Görünüm ayarları", { e.ui.panel = Panel.GORUNUM },
+                    boyut = 44.dp, renk = Renk.Yazi)
+            }
+            GezerTema(e.koyuTema) {
+                AdresCubugu(e, sekme, Modifier.fillMaxWidth(), yukseklik = 60.dp, anaSayfada = true,
+                    zemin = Renk.Panel.copy(alpha = 0.94f))
+            }
+            AnaSayfaKisayollari(e, sekme, doluSutun, sinir,
+                Modifier.widthIn(max = (doluSutun * 98).dp).fillMaxWidth(), ekle, duzenle, sade = true)
+            if (e.app.yerImleri.liste.size >= sutun) {
+                TextButton(onClick = { tumKisayollar = !tumKisayollar }) {
+                    Text(if (tumKisayollar) "Daha az kısayol" else "Tüm kısayollar", color = Renk.Yazi)
+                }
+            }
+            if (sonSekmeler.isNotEmpty() || alanVar) {
+                Row(
+                    Modifier.widthIn(max = if (sonSekmeler.isNotEmpty() && alanVar) 500.dp else 268.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (sonSekmeler.isNotEmpty()) {
+                        val bolum = AnaSayfaBolumu.SON_SEKMELER
+                        AnaSayfaAcmaDugmesi("Kaldığın yerden", Icons.Filled.History, acikBolum == bolum, Modifier.weight(1f)) {
+                            acikBolum = if (acikBolum == bolum) null else bolum
+                        }
+                    }
+                    if (alanVar) {
+                        val bolum = AnaSayfaBolumu.CALISMA_ALANLARI
+                        AnaSayfaAcmaDugmesi("Çalışma alanları", Icons.Filled.VerticalSplit, acikBolum == bolum, Modifier.weight(1f)) {
+                            acikBolum = if (acikBolum == bolum) null else bolum
+                        }
+                    }
+                }
+                when (acikBolum) {
+                    AnaSayfaBolumu.SON_SEKMELER -> if (sonSekmeler.isNotEmpty()) {
+                        DevamKartlari(e, sekme, sonSekmeler, genis, true, Modifier.fillMaxWidth(), baslikGoster = false)
+                    }
+                    AnaSayfaBolumu.CALISMA_ALANLARI -> CalismaAlanlari(e, false, {}, Modifier.fillMaxWidth(),
+                        anaSayfada = true, kompakt = true, baslikGoster = false)
+                    null -> Unit
+                }
+            }
+            SikSiteOnerisi(e, Modifier.fillMaxWidth(), kompakt = true)
+            e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, Modifier.fillMaxWidth()) }
+            VarsayilanKarti(e, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun AnaSayfaAcmaDugmesi(
+    ad: String, ikon: androidx.compose.ui.graphics.vector.ImageVector, acik: Boolean,
+    modifier: Modifier, dokun: () -> Unit,
+) {
+    val sekil = RoundedCornerShape(17.dp)
+    Row(modifier.heightIn(min = 58.dp).clip(sekil).background(if (acik) Renk.Panel2 else Renk.Panel)
+        .border(1.dp, if (acik) Renk.Yazi.copy(alpha = 0.48f) else Renk.Cizgi, sekil)
+        .clickable(role = Role.Button, onClick = dokun).padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(ikon, null, Modifier.size(19.dp), tint = Renk.Yazi)
+        Text(ad, Modifier.weight(1f), color = Renk.Yazi, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2)
+        Icon(Icons.Filled.ExpandMore, if (acik) "Açık" else null,
+            Modifier.size(16.dp).rotate(if (acik) 180f else 0f), tint = Renk.Soluk)
+    }
+}
+
+@Composable
+private fun YeniAnaSayfa(
+    e: MainActivity, sekme: Sekme, genis: Boolean, sutun: Int,
+    ekle: () -> Unit, duzenle: (YerImi) -> Unit,
+) {
+    val sonSekmeler = KaldiginYerSekmeleri(e, sekme).take(if (genis) 2 else 1)
+    val ciftVar = e.sekmeler.ciftler.isNotEmpty()
+    var tumKisayollar by remember(sekme.id) { mutableStateOf(false) }
+    val sinir = if (tumKisayollar) sutun * 3 - 1 else sutun - 1
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(top = 10.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(painterResource(R.drawable.ic_pusula), null, Modifier.size(28.dp), tint = Renk.Yazi)
+                Text("Gezer", Modifier.weight(1f), color = Renk.Yazi,
+                    fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                IkonDugme(Icons.Filled.Palette, "Görünüm ayarları", { e.ui.panel = Panel.GORUNUM },
+                    renk = Renk.Yazi, boyut = 44.dp)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AnaSayfaBolumBasligi("Kısayollar") {
+                    if (e.app.yerImleri.liste.size >= sutun) {
+                        TextButton(onClick = { tumKisayollar = !tumKisayollar }) {
+                            Text(if (tumKisayollar) "Daha az" else "Daha fazla", color = Renk.Soluk)
+                        }
+                    }
+                }
+                AnaSayfaKisayollari(e, sekme, sutun, sinir, Modifier.fillMaxWidth(), ekle, duzenle)
+            }
+            if (genis && sonSekmeler.isNotEmpty() && ciftVar) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    DevamKartlari(e, sekme, sonSekmeler, genis, false, Modifier.weight(1.2f))
+                    CalismaAlanlari(e, false, {}, Modifier.weight(1f), anaSayfada = true)
+                }
+            } else {
+                if (sonSekmeler.isNotEmpty()) DevamKartlari(e, sekme, sonSekmeler, genis, false, Modifier.fillMaxWidth())
+                CalismaAlanlari(e, false, {}, Modifier.fillMaxWidth(), anaSayfada = true)
+            }
+            e.guncelleyici.yeni?.let { GuncellemeKarti(e, it, Modifier.fillMaxWidth()) }
+            VarsayilanKarti(e, Modifier.fillMaxWidth())
+            SikSiteOnerisi(e, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun AnaSayfaBolumBasligi(ad: String, eylem: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(ad, Modifier.weight(1f), color = Renk.Yazi, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        eylem()
+    }
+}
+
+@Composable
+private fun DevamKartlari(
+    e: MainActivity, buSekme: Sekme, liste: List<Sekme>, genis: Boolean, kompakt: Boolean, modifier: Modifier,
+    baslikGoster: Boolean = true,
+) {
+    val y = e.sekmeler
+    val sekmeIdleri = liste.map { it.id }
+    val konumlar = remember { mutableMapOf<Long, LayoutCoordinates>() }
+    var kaynakId by remember { mutableStateOf<Long?>(null) }
+    var hedefId by remember { mutableStateOf<Long?>(null) }
+    val titresim = LocalHapticFeedback.current
+
+    val goster: @Composable (Sekme, Modifier) -> Unit = { s, boyut ->
+        var menu by remember(s.id) { mutableStateOf(false) }
+        val yaninaAcVar = y.sekmeler.any { it.id != s.id && !it.gizli && !it.baslangicSayfasi }
+        val surukle = if (genis && liste.size > 1) {
+            DisposableEffect(s.id) { onDispose { konumlar.remove(s.id) } }
+            Modifier.onGloballyPositioned { konumlar[s.id] = it }
+                .pointerInput(s.id, sekmeIdleri) {
+                    fun suruklemeyiBitir() { kaynakId = null; hedefId = null }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            titresim.performHapticFeedback(HapticFeedbackType.LongPress)
+                            kaynakId = s.id
+                        },
+                        onDrag = { degisim, _ ->
+                            degisim.consume()
+                            val kaynak = konumlar[s.id]?.takeIf { it.isAttached }
+                            val nokta = kaynak?.localToRoot(degisim.position)
+                            hedefId = konumlar.entries.firstOrNull { (id, konum) ->
+                                id != s.id && nokta != null && konum.isAttached && konum.boundsInRoot().contains(nokta)
+                            }?.key
+                        },
+                        onDragEnd = {
+                            val hedef = hedefId?.let(y::bul)
+                            suruklemeyiBitir()
+                            if (hedef != null) y.ikiSekmeyiYerlestir(hedef, s, sagOdakli = true)
+                        },
+                        onDragCancel = { suruklemeyiBitir() },
+                    )
+                }
+        } else Modifier
+        val hedef = hedefId == s.id
+        val sekil = RoundedCornerShape(14.dp)
+        val kart = boyut.then(surukle).clip(sekil).background(if (hedef) Renk.Panel2 else Renk.Panel)
+            .border(if (hedef) 2.dp else 1.dp, if (hedef || kaynakId == s.id) Renk.Yazi else Renk.Cizgi, sekil)
+            .clickable(role = Role.Button) { KaldiginYeriAc(e, buSekme, s) }
+            .padding(start = if (kompakt) 8.dp else 10.dp, end = if (kompakt && yaninaAcVar) 2.dp else 10.dp,
+                top = if (kompakt) 6.dp else 10.dp, bottom = if (kompakt) 6.dp else 10.dp)
+        val eylem: @Composable () -> Unit = {
+            if (yaninaAcVar) Box {
+                IkonDugme(Icons.Filled.MoreVert, "${s.gorunenBaslik}: sekme işlemleri", { menu = true },
+                    boyut = 44.dp, renk = Renk.Soluk)
+                CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Yanına aç…") }, leadingIcon = { Icon(Icons.Filled.VerticalSplit, null) },
+                        onClick = { menu = false; e.ui.yaninaSekmeSec = s.id; e.ui.panel = Panel.SEKMELER })
+                }
+            }
+        }
+        if (kompakt || !genis) {
+            Row(kart, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val onizleme = if (kompakt) Modifier.width(70.dp).height(42.dp) else Modifier.fillMaxWidth(0.33f).height(76.dp)
+                SekmeOnizlemesi(e, s, onizleme.clip(RoundedCornerShape(8.dp)))
+                Column(Modifier.weight(1f)) { DevamKartYazisi(s, kompakt) }
+                if (yaninaAcVar) eylem()
+                else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Renk.Soluk)
+            }
+        } else {
+            Column(kart, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val boy = (maxWidth / 1.65f).coerceIn(92.dp, 190.dp)
+                    SekmeOnizlemesi(e, s, Modifier.fillMaxWidth().height(boy).clip(RoundedCornerShape(9.dp)))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { DevamKartYazisi(s, false) }
+                    eylem()
+                }
+            }
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (baslikGoster) AnaSayfaBolumBasligi("Kaldığın yerden") {
+            TextButton(onClick = sekmeleriAc(e)) { Text("Tüm sekmeler", color = Renk.Soluk) }
+        }
+        if (kompakt) {
+            liste.forEach { s -> androidx.compose.runtime.key(s.id) { goster(s, Modifier.fillMaxWidth()) } }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                liste.forEach { s ->
+                    val boyut = if (genis && liste.size == 1) Modifier.widthIn(max = 360.dp).fillMaxWidth()
+                        else Modifier.weight(1f)
+                    androidx.compose.runtime.key(s.id) { goster(s, boyut) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevamKartYazisi(s: Sekme, kompakt: Boolean) {
+    Text(s.gorunenBaslik, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!kompakt && !s.gorunenBaslik.equals(s.alan, ignoreCase = true)) {
+        Text(s.alan, color = Renk.Soluk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnaSayfaKisayollari(
+    e: MainActivity, sekme: Sekme, sutun: Int, sinir: Int, modifier: Modifier,
+    ekle: () -> Unit, duzenle: (YerImi) -> Unit, sade: Boolean = false,
+) {
+    val imler = e.app.yerImleri.liste.take(sinir)
+    FlowRow(
+        modifier,
+        maxItemsInEachRow = sutun,
+        verticalArrangement = Arrangement.spacedBy(if (sade) 14.dp else 18.dp),
+    ) {
+        imler.forEach { im ->
+            androidx.compose.runtime.LaunchedEffect(im.adres) { e.app.ikonlar.siteIcin(im.adres) }
+            var menu by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f)) {
+                HizliErisim(alanAdi(im.adres).firstOrNull()?.uppercase() ?: "?", im.baslik.ifBlank { alanAdi(im.adres) },
+                    Modifier.fillMaxWidth(),
+                    onClick = { e.sekmeler.ac(sekme, im.adres) },
+                    onLongClick = { menu = true },
+                    ikon = e.app.ikonlar.ikon(im.adres), sade = sade)
+                CamMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Yeni sekmede aç") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
+                        onClick = { menu = false; e.sekmeler.yeni(im.adres, goster = false); e.bildir("Arka planda açıldı") })
+                    DropdownMenuItem(text = { Text("Düzenle") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                        onClick = { menu = false; duzenle(im) })
+                    DropdownMenuItem(text = { Text("Sil") }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                        onClick = { menu = false; e.app.yerImleri.cikar(im.adres); e.bildir("${im.baslik.ifBlank { alanAdi(im.adres) }} kaldırıldı") })
+                }
+            }
+        }
+        HizliErisim("+", "Ekle", Modifier.weight(1f), onClick = ekle, onLongClick = null, sade = sade)
+        repeat((sutun - (imler.size + 1) % sutun) % sutun) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -983,7 +1317,7 @@ private fun KisayolPenceresi(e: MainActivity, duzenlenecek: com.erkanoz.gezer.ye
     fun cip(metin: String, eylem: () -> Unit) = Text(metin, color = Renk.Yazi, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(50)).background(Renk.Panel2).clickable(onClick = eylem)
             .padding(horizontal = 12.dp, vertical = 7.dp))
-    AlertDialog(
+    GezerUyariPenceresi(
         onDismissRequest = kapat,
         title = { Text(if (duzenlenecek != null) "Kısayolu düzenle" else "Kısayol ekle") },
         text = {
@@ -1025,31 +1359,44 @@ private fun KisayolPenceresi(e: MainActivity, duzenlenecek: com.erkanoz.gezer.ye
  * site bir daha önerilmez; aynı anda yalnız bir öneri gösterilir.
  */
 @Composable
-private fun SikSiteOnerisi(e: MainActivity, modifier: Modifier) {
+private fun SikSiteOnerisi(e: MainActivity, modifier: Modifier, kompakt: Boolean = false) {
     val yi = e.app.yerImleri
     val a = e.app.ayarlar
     var reddedilen by remember { mutableStateOf(0) }
-    val oneri = remember(yi.liste.size, reddedilen) {
-        e.app.gecmis.sikGirilenler().firstOrNull { k ->
-            val alan = alanAdi(k.adres)
-            !a.oneriReddedildi(alan) && yi.liste.none { alanAdi(it.adres) == alan }
+    val aday by remember(e, reddedilen) {
+        derivedStateOf {
+            e.app.gecmis.sikGirilenler().firstOrNull { k ->
+                val alan = alanAdi(k.adres)
+                !a.oneriReddedildi(alan) && yi.liste.none { alanAdi(it.adres) == alan }
+            }
         }
-    } ?: return
+    }
+    val oneri = aday ?: return
     val alan = alanAdi(oneri.adres)
     androidx.compose.runtime.LaunchedEffect(alan) { e.app.ikonlar.siteIcin(oneri.adres) }
-    Row(modifier.clip(RoundedCornerShape(18.dp)).background(Renk.Panel).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+    Row(modifier.clip(RoundedCornerShape(16.dp)).background(Renk.Panel)
+        .padding(start = if (kompakt) 8.dp else 14.dp, end = 4.dp, top = if (kompakt) 2.dp else 8.dp,
+            bottom = if (kompakt) 2.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val ikon = e.app.ikonlar.ikon(oneri.adres)
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (kompakt) 28.dp else 36.dp).clip(RoundedCornerShape(8.dp))
+            .background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
             if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(24.dp))
             else Text(alan.firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontWeight = FontWeight.Bold)
         }
-        Column(Modifier.weight(1f)) {
-            Text(alan, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Sık giriyorsun. Kısayol olsun mu?", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+        if (kompakt) {
+            Text("Kısayol önerisi · $alan", Modifier.weight(1f), color = Renk.Yazi, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text(alan, color = Renk.Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Sık giriyorsun. Kısayol olsun mu?", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+            }
+            TextButton(onClick = { a.oneriReddet(alan); reddedilen++ }) { Text("Hayır", color = Renk.Soluk) }
         }
-        TextButton(onClick = { a.oneriReddet(alan); reddedilen++ }) { Text("Hayır", color = Renk.Soluk) }
         TextButton(onClick = { yi.ekle(alan, oneri.adres) }) { Text("Ekle", color = Renk.Yazi, fontWeight = FontWeight.SemiBold) }
+        if (kompakt) IkonDugme(Icons.Filled.Close, "Bu siteyi bir daha önerme",
+            { a.oneriReddet(alan); reddedilen++ }, boyut = 44.dp, renk = Renk.Soluk)
     }
 }
 
@@ -1153,30 +1500,18 @@ private fun VarsayilanKarti(e: MainActivity, modifier: Modifier) {
  */
 @Composable
 private fun KaldiginYer(e: MainActivity, buSekme: Sekme, modifier: Modifier) {
-    val y = e.sekmeler
-    val liste = y.sekmeler.filter { it.id != buSekme.id && !it.gizli && it.adres.startsWith("http") }
-        .sortedByDescending { it.sonKullanim }.take(10)
+    val liste = KaldiginYerSekmeleri(e, buSekme).take(10)
     if (liste.isEmpty()) return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Kaldığın yerden", color = Renk.Yazi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            TextButton(onClick = sekmeleriAc(e)) { Text("Tüm sekmeler (${y.sekmeler.size})", color = Renk.Soluk, fontSize = 13.sp) }
+            TextButton(onClick = sekmeleriAc(e)) { Text("Tüm sekmeler (${e.sekmeler.sekmeler.size})", color = Renk.Soluk, fontSize = 13.sp) }
         }
         androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(liste, key = { it.id }) { s ->
                 Column(Modifier.width(168.dp).clip(RoundedCornerShape(16.dp)).background(Renk.Panel)
-                    .clickable {
-                        y.goster(s)
-                        if (buSekme.adres.isBlank() && !y.bolunmus) y.kapat(buSekme)
-                    }) {
-                    Box(Modifier.fillMaxWidth().height(104.dp).background(Renk.Panel2), contentAlignment = Alignment.Center) {
-                        val o = s.onizleme
-                        val ikon = e.app.ikonlar.ikon(s.adres)
-                        if (o != null) androidx.compose.foundation.Image(o, null, Modifier.fillMaxSize(),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
-                        else if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(40.dp))
-                        else Text(alanAdi(s.adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontSize = 22.sp)
-                    }
+                    .clickable { KaldiginYeriAc(e, buSekme, s) }) {
+                    SekmeOnizlemesi(e, s, Modifier.fillMaxWidth().height(104.dp))
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         e.app.ikonlar.ikon(s.adres)?.let { androidx.compose.foundation.Image(it, null, Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))) }
@@ -1184,6 +1519,30 @@ private fun KaldiginYer(e: MainActivity, buSekme: Sekme, modifier: Modifier) {
                     }
                 }
             }
+        }
+    }
+}
+
+private fun KaldiginYerSekmeleri(e: MainActivity, buSekme: Sekme): List<Sekme> =
+    e.sekmeler.sekmeler.filter { it.id != buSekme.id && !it.gizli && it.adres.startsWith("http") }
+        .sortedByDescending { it.sonKullanim }
+
+private fun KaldiginYeriAc(e: MainActivity, buSekme: Sekme, sekme: Sekme) {
+    val y = e.sekmeler
+    y.goster(sekme)
+    if (buSekme.adres.isBlank() && !y.bolunmus) y.kapat(buSekme)
+}
+
+@Composable
+private fun SekmeOnizlemesi(e: MainActivity, s: Sekme, modifier: Modifier) {
+    Box(modifier.background(Renk.Panel2), contentAlignment = Alignment.Center) {
+        val onizleme = s.onizleme
+        val ikon = e.app.ikonlar.ikon(s.adres)
+        when {
+            onizleme != null -> androidx.compose.foundation.Image(onizleme, null, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+            ikon != null -> androidx.compose.foundation.Image(ikon, null, Modifier.size(40.dp))
+            else -> Text(alanAdi(s.adres).firstOrNull()?.uppercase() ?: "?", color = Renk.Yazi, fontSize = 22.sp)
         }
     }
 }
@@ -1223,20 +1582,27 @@ private fun GizliBaslangic(modifier: Modifier) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HizliErisim(harf: String, ad: String, modifier: Modifier, onClick: () -> Unit, onLongClick: (() -> Unit)?,
-                        ikon: androidx.compose.ui.graphics.ImageBitmap? = null) {
+                        ikon: androidx.compose.ui.graphics.ImageBitmap? = null, sade: Boolean = false) {
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Simge varsa beyaz zeminde (koyu logolar da seçilsin), yoksa baş harf.
-        Box(Modifier.size(60.dp).shadow(if (ikon != null) 6.dp else 0.dp, RoundedCornerShape(20.dp), clip = false)
-            .clip(RoundedCornerShape(20.dp)).background(if (ikon != null) Color.White else Renk.Panel2), contentAlignment = Alignment.Center) {
-            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)),
+        val sekil = RoundedCornerShape(if (sade) 23.dp else 20.dp)
+        val zemin = when {
+            ikon == null -> Renk.Panel2
+            sade -> Color(0xFFF2EDEA)
+            else -> Color.White
+        }
+        Box(Modifier.size(if (sade) 68.dp else 60.dp).shadow(if (ikon != null) 6.dp else 0.dp, sekil, clip = false)
+            .clip(sekil).background(zemin), contentAlignment = Alignment.Center) {
+            if (ikon != null) androidx.compose.foundation.Image(ikon, null, Modifier.size(if (sade) 40.dp else 36.dp).clip(RoundedCornerShape(9.dp)),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
             else Text(harf, color = Renk.Yazi, fontSize = if (harf == "+") 26.sp else 20.sp, fontWeight = FontWeight.Medium)
         }
-        Text(ad, color = Renk.Yazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+        Text(ad, color = Renk.Yazi, fontSize = if (sade) 14.sp else 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 
@@ -1269,7 +1635,7 @@ private fun YedekParolasi(olustur: Boolean, kapat: () -> Unit, tamam: (CharArray
     var p1 by remember { mutableStateOf("") }
     var p2 by remember { mutableStateOf("") }
     val gecerli = if (olustur) p1.length >= 8 && p1 == p2 else p1.isNotEmpty()
-    AlertDialog(
+    GezerUyariPenceresi(
         onDismissRequest = kapat,
         title = { Text(if (olustur) "Yedek parolası" else "Yedekten geri yükle") },
         text = {

@@ -24,7 +24,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 /** GitHub'daki bir sürüm. */
-data class Surum(val surum: String, val notlar: String, val apk: String, val sha256: String?, val sayfa: String)
+data class Surum(val surum: String, val notlar: String, val apk: String, val sha256: String, val sayfa: String)
 
 /**
  * Güncelleme: GitHub sürümlerine (ön sürümler dahil) bakar, bu sürümden yeniyse
@@ -37,6 +37,18 @@ class Guncelleyici(private val ctx: Context) {
         const val DEPO = "07erkanoz/gezer"
         const val SONUC = "com.erkanoz.gezer.GUNCELLEME_SONUCU"
         private const val GUN = 24 * 3600_000L
+        private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
+
+        internal fun saglamaDegeri(metin: String): String {
+            val deger = metin.trim().substringBefore(' ').substringBefore('\t')
+            require(SHA256.matches(deger)) { "Geçersiz SHA-256 dosyası." }
+            return deger.lowercase()
+        }
+
+        internal fun dogrulanabilirApk(dosyalar: Map<String, String>): Pair<String, String>? {
+            val ad = dosyalar.keys.firstOrNull { it.endsWith(".apk") && "$it.sha256" in dosyalar } ?: return null
+            return dosyalar.getValue(ad) to dosyalar.getValue("$ad.sha256")
+        }
 
         /** "v0.1.10" > "0.1.9". Sayı olmayan kısımlar yok sayılır. */
         fun yeniMi(aday: String, simdiki: String): Boolean {
@@ -105,15 +117,14 @@ class Guncelleyici(private val ctx: Context) {
             if (!yeniMi(tag, BuildConfig.VERSION_NAME)) continue
             if (en != null && !yeniMi(tag, en.surum)) continue
             val varliklar = r.optJSONArray("assets") ?: continue
-            var apk: String? = null; var sha: String? = null
+            val dosyalar = linkedMapOf<String, String>()
             for (j in 0 until varliklar.length()) {
                 val v = varliklar.getJSONObject(j)
                 val ad = v.optString("name"); val url = v.optString("browser_download_url")
-                if (ad.endsWith(".apk")) apk = url
-                if (ad.endsWith(".apk.sha256")) sha = url
+                if (url.isNotBlank()) dosyalar[ad] = url
             }
-            if (apk == null) continue
-            en = Surum(tag.removePrefix("v"), r.optString("body"), apk, sha, r.optString("html_url"))
+            val (apk, sha256) = dogrulanabilirApk(dosyalar) ?: continue
+            en = Surum(tag.removePrefix("v"), r.optString("body"), apk, sha256, r.optString("html_url"))
         }
         return en
     }
@@ -132,18 +143,20 @@ class Guncelleyici(private val ctx: Context) {
             val hata = withContext(Dispatchers.IO) {
                 runCatching {
                     val apk = File(ctx.cacheDir, "guncelleme/gezer-${s.surum}.apk").apply { parentFile?.mkdirs() }
-                    indir(s.apk, apk) { yuzde -> kapsam.launch { durum = "İndiriliyor %$yuzde" } }
-                    s.sha256?.let { url ->
+                    try {
+                        val beklenen = saglamaDegeri(getir(s.sha256).toString(Charsets.UTF_8))
+                        indir(s.apk, apk) { yuzde -> kapsam.launch { durum = "İndiriliyor %$yuzde" } }
                         withContext(Dispatchers.Main) { durum = "Doğrulanıyor…" }
-                        val beklenen = getir(url).toString(Charsets.UTF_8).trim().substringBefore(' ').lowercase()
                         val gercek = MessageDigest.getInstance("SHA-256").let { md ->
                             apk.inputStream().use { g -> val t = ByteArray(64 * 1024); while (true) { val n = g.read(t); if (n < 0) break; md.update(t, 0, n) } }
                             md.digest().joinToString("") { "%02x".format(it) }
                         }
                         check(beklenen == gercek) { "İndirilen dosya bozuk (SHA-256 tutmuyor)." }
+                        withContext(Dispatchers.Main) { durum = "Kuruluyor…" }
+                        yukle(apk)
+                    } finally {
+                        apk.delete()
                     }
-                    withContext(Dispatchers.Main) { durum = "Kuruluyor…" }
-                    yukle(apk)
                 }.exceptionOrNull()
             }
             calisiyor = false

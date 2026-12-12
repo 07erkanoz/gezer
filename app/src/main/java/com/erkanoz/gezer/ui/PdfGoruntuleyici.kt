@@ -358,7 +358,7 @@ private fun SayfaMetni(e: MainActivity, belge: PdfBelge, dosya: File, sayfa: Int
                             val m = secili.ifBlank { deger.text }
                             if (m.isNotBlank()) {
                                 e.app.koleksiyonlar.alintiEkle(PdfAdres.adres(dosya.name, sayfa), "${dosya.name}, s. ${sayfa + 1}", m, metneBaglanti = false)
-                                e.bildir("Alıntılandı · Koleksiyonlar › Alıntılar")
+                                e.bildir("Alıntı kaydedildi · Menü › Alıntılar")
                                 kapat()
                             }
                         }.padding(horizontal = 16.dp, vertical = 10.dp))

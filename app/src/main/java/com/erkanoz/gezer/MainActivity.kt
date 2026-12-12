@@ -4,7 +4,9 @@ import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
+import android.view.WindowInsets
 import android.view.KeyEvent as K
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -12,15 +14,11 @@ import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -28,7 +26,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.erkanoz.gezer.sekme.SekmeYoneticisi
+import com.erkanoz.gezer.sekme.OturumDurumu
 import com.erkanoz.gezer.ui.GezerTema
+import com.erkanoz.gezer.ui.Panel
 import com.erkanoz.gezer.ui.TarayiciEkrani
 import com.erkanoz.gezer.uyap.UyapKoprusu
 import kotlinx.coroutines.launch
@@ -42,6 +42,7 @@ class MainActivity : FragmentActivity() {
     lateinit var app: GezerApp
     lateinit var sekmeler: SekmeYoneticisi
     lateinit var motor: Motor
+    private val oturumDurumu by lazy { OturumDurumu(java.io.File(filesDir, "web-oturumu")) }
     /** AvukatOS sözleşmesi: hatırlatma, takvim, bildirim, imza kodu, paylaşılan dosyalar. */
     val avukatos by lazy { com.erkanoz.gezer.avukatos.AvukatosKoprusu(this) }
 
@@ -96,30 +97,6 @@ class MainActivity : FragmentActivity() {
         yerlesme = lifecycleScope.launch(androidx.compose.ui.platform.AndroidUiDispatcher.Main) {
             androidx.compose.animation.core.animate(s.cubukK, hedef,
                 animationSpec = androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { v, _ -> s.cubukK = v }
-        }
-    }
-
-    /** Tam ekran: durum/gezinme çubukları ve tarayıcı çubukları gizli. */
-    private var _tamEkran by mutableStateOf(false)
-    var tamEkranKipi: Boolean
-        get() = _tamEkran
-        set(deger) {
-            _tamEkran = deger
-            cubukGizli = deger
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (deger) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-
-    /**
-     * Kaydırma tam ekranı: şerit gizlenince Android'in durum ve gezinme
-     * çubukları da gizlenir; sayfa bütün ekranı kullanır.
-     */
-    fun sistemCubuklari(gizle: Boolean) {
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (gizle) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -358,6 +335,7 @@ class MainActivity : FragmentActivity() {
             val veri = sonuc.getOrElse { yedekSuruyor = false; bildir(it.message ?: "Yedek açılamadı."); return@launch }
             // Doğrulandı: yaz ve uygulamayı yeniden başlat (bellekteki eski veri üstüne yazmasın).
             com.erkanoz.gezer.ayar.Yedek.yaz(this@MainActivity, veri)
+            oturumDurumu.temizle()
             bildir("Yedek geri yüklendi. Gezer yeniden başlıyor…")
             val yeniden = packageManager.getLaunchIntentForPackage(packageName)!!
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -377,13 +355,12 @@ class MainActivity : FragmentActivity() {
         bildir(if (n == 0) "Dosyada yeni yer imi bulunamadı." else "$n yer imi aktarıldı.")
     }
 
+    @Suppress("DEPRECATION") // Android 13 ve 14'te durum çubuğu kontrastı pencere üzerinden kapatılır.
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Açık kabuk: durum ve gezinme çubuğu simgeleri koyu.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
         super.onCreate(savedInstanceState)
+        WindowCompat.enableEdgeToEdge(window)
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
         // Uygulama gerçekten kapatılıp açıldı (sistemin arka planda öldürüp geri getirmesi değil).
         sogukAcilis = savedInstanceState == null
         // Yalnız geliştirme sürümünde: sayfalar bilgisayardaki Chrome DevTools ile incelenebilir.
@@ -402,13 +379,15 @@ class MainActivity : FragmentActivity() {
         sekmeler.yerelArsiv = { a -> motor.arsivAdresiMi(a) || com.erkanoz.gezer.ui.PdfAdres.dosya(app.indirmeler.klasor, a) != null }
         // Sayfadan indirilen PDF iner inmez Gezer'de açılır (iki bölmede karşı bölmede).
         app.indirmeler.bitince = { i ->
-            if (i.pdfMi && System.currentTimeMillis() - i.zaman < 5 * 60_000L && !isFinishing) pdfAc(i.dosyaAdi)
+            if (i.pdfMi && !i.gizli && System.currentTimeMillis() - i.zaman < 5 * 60_000L && !isFinishing) {
+                pdfAc(i.dosyaAdi, kaynakAdres = i.kaynak)
+            }
         }
         sekmeler.uyuyunca = motor::unuttur
         sekmeler.kapaninca = { s -> uyap.sekmeKapandi(s.id); s.webView?.let(motor::unuttur) }
         sekmeler.gizlilerBitti = { motor.gizliVeriyiSil(); gizliKilitli = false }
         sekmeler.gizliDesteklenmiyor = {
-            bildir("Bu telefondaki Android System WebView gizli oturumu ayıramıyor; sayfa NORMAL sekmede açıldı. WebView'i güncelleyin.")
+            bildir("Gizli sekme için Android System WebView’i güncelleyin.")
         }
         // Gizli sekmeler diske yazılmaz; uygulama onlar açıkken kapandıysa kalan gizli oturum verisi şimdi silinir.
         motor.gizliVeriyiSil(acilis = true)
@@ -417,6 +396,7 @@ class MainActivity : FragmentActivity() {
         androidx.core.content.ContextCompat.registerReceiver(this, pipAlici, android.content.IntentFilter(PIP_EYLEMI),
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         sekmeler.geriYukle()
+        oturumDurumu.oku(sekmeler.sekmeler)
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
         niyetIsle(intent)
 
@@ -483,9 +463,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         val su = sekmeler.odakta
-        val s = if (su != null && su.baslangicSayfasi) su.also { sekmeler.ac(it, adres) } else sekmeler.yeni(adres)
-        // Başka uygulamadan gelen bağlantı: geri tuşu o uygulamaya döndürsün (Chrome gibi).
-        s.disaridan = i?.action == Intent.ACTION_VIEW && i.getStringExtra(android.provider.Browser.EXTRA_APPLICATION_ID) != packageName
+        if (su != null && su.baslangicSayfasi) sekmeler.ac(su, adres) else sekmeler.yeni(adres)
     }
 
     private val sesTanima = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -624,20 +602,37 @@ class MainActivity : FragmentActivity() {
      * İndirmeler'deki PDF'i Gezer'de aç: zaten açıksa o sekmeye geçer (sayfaya gider); değilse
      * iki bölmede karşı bölmede, tek bölmede yeni sekmede.
      */
-    fun pdfAc(dosyaAdi: String, sayfa: Int = 0) {
+    fun pdfAc(dosyaAdi: String, sayfa: Int = 0, kaynakAdres: String? = null) {
         val adres = com.erkanoz.gezer.ui.PdfAdres.adres(dosyaAdi, sayfa)
         val y = sekmeler
+        val kaynak = if (kaynakAdres == null) y.odakta
+            else listOfNotNull(y.etkin, y.yan).firstOrNull { !it.gizli && it.adres == kaynakAdres }
+        if (kaynakAdres != null && kaynak == null) return
+        val karsi = when (kaynak?.id) {
+            y.etkinId -> y.yan
+            y.yanId -> if (kaynak != null) y.etkin else null
+            else -> null
+        }
+        val hedef = if (genisEkran) {
+            if (kaynak != null && com.erkanoz.gezer.ui.PdfAdres.mi(kaynak.adres)) kaynak
+            else karsi?.takeIf { !it.gizli && com.erkanoz.gezer.ui.PdfAdres.mi(it.adres) }
+        } else null
+        if (hedef != null) {
+            if (sayfa > 0 || hedef.adres.substringBefore('#') != adres.substringBefore('#')) y.pdfIlerle(hedef, adres)
+            y.bolmeyeOdaklan(hedef)
+            y.kaydet()
+            return
+        }
         val acik = y.sekmeler.firstOrNull { com.erkanoz.gezer.ui.PdfAdres.mi(it.adres) && com.erkanoz.gezer.ui.PdfAdres.ad(it.adres) == dosyaAdi }
         if (acik != null) {
             if (sayfa > 0) { acik.adres = adres; acik.kurulumNo++ }
-            if (acik.id == y.etkinId || acik.id == y.yanId) y.bolmeyeOdaklan(acik) else y.goster(acik)
+            if (acik.id == y.etkinId || acik.id == y.yanId) y.bolmeyeOdaklan(acik)
+            else if (genisEkran && kaynak != null) y.karsiBolmeyeKoy(acik, kaynak)
+            else y.goster(acik)
             return
         }
-        val o = y.odakta
-        if (genisEkran && o != null) {
-            if (y.bolunmus) y.karsiBolmeyeKoy(y.yeni(adres, goster = false), o)
-            else y.yeni(adres, yanBolmede = true)
-        } else y.yeni(adres)
+        if (genisEkran && kaynak != null) y.karsiBolmeyeKoy(y.yeni(adres, goster = false), kaynak)
+        else y.yeni(adres)
     }
 
     fun bildir(metin: String) = Toast.makeText(this, metin, Toast.LENGTH_SHORT).show()
@@ -654,10 +649,6 @@ class MainActivity : FragmentActivity() {
         tamEkranGeri = geri
         (window.decorView as FrameLayout).addView(katman, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
         tamEkranVar = true
         pipGuncelle()
     }
@@ -763,7 +754,6 @@ class MainActivity : FragmentActivity() {
         tamEkranGorunum = null
         tamEkranGeri?.onCustomViewHidden()
         tamEkranGeri = null
-        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
         tamEkranVar = false
         pipGuncelle()
     }
@@ -810,6 +800,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (::sekmeler.isInitialized && !isInPictureInPictureMode) oturumDurumu.yaz(sekmeler.sekmeler)
         if (kilitAtla) { kilitAtla = false; return }
         // Yüzen pencerede video sürerken uygulama "ayrılmış" sayılmaz.
         if (!isInPictureInPictureMode) getSharedPreferences("gezer", MODE_PRIVATE).edit()
@@ -819,9 +810,59 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        geriCikis.sifirla()
         sekmeler.kaydet()
         app.indirmeler.kaydet()
         CookieManager.getInstance().flush()
+    }
+
+    private val geriCikis = GeriCikis()
+
+    fun androidGeri() {
+        tarayicidaGeri(cikisIcin = true)
+        window.decorView.postOnAnimation { durumCubugunuGizle() }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) durumCubugunuGizle()
+    }
+
+    private fun durumCubugunuGizle() {
+        if (::app.isInitialized && hasWindowFocus() && !isFinishing && app.ayarlar.durumGizle) {
+            window.insetsController?.hide(WindowInsets.Type.statusBars())
+        }
+    }
+
+    fun tarayicidaGeri() = tarayicidaGeri(cikisIcin = false)
+
+    private fun tarayicidaGeri(cikisIcin: Boolean) {
+        val y = sekmeler
+        val s = y.odakta
+        when {
+            tamEkranda -> tamEkranKapat()
+            ui.baglam != null -> ui.baglamKapat()
+            ui.qr != null -> ui.qr = null
+            ui.siteDenetimi != null -> ui.siteDenetimi = null
+            ui.yerlesim -> ui.yerlesim = false
+            ui.panel != Panel.YOK -> { ui.panel = Panel.YOK; ui.suruklenen = null }
+            s?.bulAcik == true -> { s.webView?.clearMatches(); s.bulAcik = false }
+            s?.notAcik == true -> s.notAcik = false
+            s?.okuma != null -> s.okuma = null
+            cikisIcin && s?.baslangicSayfasi == true -> {
+                if (geriCikis.basildi(s.id, SystemClock.elapsedRealtime())) moveTaskToBack(true)
+                else bildir("Çıkmak için tekrar geri yap")
+                return
+            }
+            s != null -> {
+                cubukGizli = false
+                val wv = s.webView ?: if (s.uykuDurumu != null) y.hazirla(s) else null
+                if (com.erkanoz.gezer.ui.PdfAdres.mi(s.adres) && y.pdfGeri(s)) Unit
+                else if (wv?.canGoBack() == true) wv.goBack()
+                else y.odaktaBaslangicaDon()
+            }
+        }
+        geriCikis.sifirla()
     }
 
     /**
