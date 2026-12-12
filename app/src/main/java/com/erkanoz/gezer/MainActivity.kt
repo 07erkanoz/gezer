@@ -398,6 +398,7 @@ class MainActivity : FragmentActivity() {
         sekmeler.geriYukle()
         oturumDurumu.oku(sekmeler.sekmeler)
         sekmeler.arsivle(app.ayarlar.arsivGun).let { n -> if (n > 0) bildir("$n eski sekme arşive kaldırıldı.") }
+        esitlemeyiKur()
         niyetIsle(intent)
 
         // Sekme uyutma: dakikada bir, 10 dakikadır bakılmayan ya da 6'yı aşan canlı sekmeler.
@@ -431,8 +432,29 @@ class MainActivity : FragmentActivity() {
         niyetIsle(intent)
     }
 
+    private fun esitlemeyiKur() {
+        val es = app.esitleme
+        es.sekmeKaynagi = {
+            sekmeler.sekmeler.filter { !it.gizli }.sortedByDescending { it.sonKullanim }
+                .map { com.erkanoz.gezer.esitleme.SekmeRef(it.webView?.url ?: it.adres, it.gorunenBaslik) }
+        }
+        es.gelince = { p -> bildir("${p.gonderen}: ${p.baslik.ifBlank { p.adres.ifBlank { p.metin } }.take(80)} · Ayarlar › Eşitleme") }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::app.isInitialized) app.esitleme.onde(true)
+    }
+
     /** Başka uygulamadan açılan bağlantı ya da arama. */
     private fun niyetIsle(i: Intent?) {
+        // Eşleştirme kodu bağlantısı: yalnız kod alanı dolar, kullanıcı "Katıl"a basar.
+        if (i?.action == Intent.ACTION_VIEW && i.data?.scheme.equals("gezer-esitle", ignoreCase = true)) {
+            niyetleAcildi = true
+            app.esitleme.bekleyenKod = i.data.toString()
+            ui.panel = com.erkanoz.gezer.ui.Panel.ESITLEME
+            return
+        }
         if (i?.action == INDIRMELERI_AC) { niyetleAcildi = true; ui.panel = com.erkanoz.gezer.ui.Panel.INDIRMELER; return }
         // "AvukatOS'a ekle": başka uygulamadan paylaşılan PDF/resim dosyaları.
         if ((i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) && i.type?.startsWith("text/") != true) {
@@ -800,6 +822,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        app.esitleme.onde(false)
         if (::sekmeler.isInitialized && !isInPictureInPictureMode) oturumDurumu.yaz(sekmeler.sekmeler)
         if (kilitAtla) { kilitAtla = false; return }
         // Yüzen pencerede video sürerken uygulama "ayrılmış" sayılmaz.

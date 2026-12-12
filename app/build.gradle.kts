@@ -85,7 +85,13 @@ dependencies {
     implementation("androidx.window:window:1.5.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.9")
-    implementation("com.google.zxing:core:3.5.3") // sayfanın QR kodu
+    implementation("com.google.zxing:core:3.5.3") // sayfanın QR kodu, eşitleme QR'ı
+    // Eşitleme: arka planda tur ve QR tarayıcı (kamera görüntüsü cihazda çözülür).
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    val camera = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-view:$camera")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

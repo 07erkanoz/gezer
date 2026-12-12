@@ -3,11 +3,15 @@ package com.erkanoz.gezer.koleksiyon
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import com.erkanoz.gezer.esitleme.Sifre
+import com.erkanoz.gezer.esitleme.SyncNot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 data class KoleksiyonOgesi(val adres: String, val baslik: String, val zaman: Long)
+
+data class SilinenNot(val id: String, val adres: String, val guncel: Long)
 
 /** Bir iş için toplanan sayfalar (ör. bir dava dosyası). */
 data class Koleksiyon(val id: Long, val ad: String, val ogeler: List<KoleksiyonOgesi>)
@@ -19,7 +23,12 @@ data class SayfaNotu(val adres: String, val baslik: String, val metin: String, v
  * Kaynaklı alıntı: seçilen metin, geldiği sayfanın başlığı ve adresiyle, kayıt zamanı.
  * `adres` metne giden bağlantıdır (`#:~:text=`): açılınca sayfa o yere kayar ve metni vurgular.
  */
-data class Alinti(val id: Long, val metin: String, val adres: String, val baslik: String, val zaman: Long) {
+/**
+ * `sid`: eşitleme kimliği; `not`, `koleksiyon` başka cihazdan (Linux) gelen alanlar; `guncel` Unix saniyesi
+ * (0 ise `zaman`dan türetilir).
+ */
+data class Alinti(val id: Long, val metin: String, val adres: String, val baslik: String, val zaman: Long,
+                  val sid: String = "a$id", val not: String = "", val koleksiyon: String = "", val guncel: Long = zaman / 1000) {
     /** Metin parçası olmadan sayfanın adresi. */
     val sayfa: String get() = adres.substringBefore("#:~:")
 
@@ -48,13 +57,17 @@ data class Alinti(val id: Long, val metin: String, val adres: String, val baslik
  * Koleksiyonlar (Edge gibi) ve sayfa notları/vurguları. Hepsi yalnız bu
  * telefonda, uygulamanın kendi klasöründe durur.
  */
-class Koleksiyonlar(ctx: Context) {
-    private val dosya = File(ctx.filesDir, "koleksiyonlar.json")
+class Koleksiyonlar(private val dosya: File) {
+    constructor(ctx: Context) : this(File(ctx.filesDir, "koleksiyonlar.json"))
     val liste = mutableStateListOf<Koleksiyon>()
     /** Anahtar: parçasız adres (`#...` atılır). */
     val notlar = mutableStateMapOf<String, SayfaNotu>()
     /** Kaynaklı alıntılar, en yenisi başta. */
     val alintilar = mutableStateListOf<Alinti>()
+    /** Silinen not ve alıntıların izi (eşitleme kimliği → Unix saniyesi). */
+    private val silinenNotlar = LinkedHashMap<String, SilinenNot>()
+    /** Kullanıcı bir şeyi değiştirince (eşitleme birleştirmesi hariç). */
+    var degisti: () -> Unit = {}
 
     init {
         runCatching {
@@ -78,7 +91,15 @@ class Koleksiyonlar(ctx: Context) {
             val a = o.optJSONArray("alintilar") ?: JSONArray()
             for (i in 0 until a.length()) {
                 val x = a.getJSONObject(i)
-                alintilar.add(Alinti(x.getLong("id"), x.getString("m"), x.getString("a"), x.optString("b"), x.optLong("z")))
+                val id = x.getLong("id")
+                val z = x.optLong("z")
+                alintilar.add(Alinti(id, x.getString("m"), x.getString("a"), x.optString("b"), z,
+                    x.optString("sid").ifEmpty { "a$id" }, x.optString("not"), x.optString("kol"), x.optLong("g", z / 1000)))
+            }
+            val s = o.optJSONArray("silinen") ?: JSONArray()
+            for (i in 0 until s.length()) {
+                val x = s.getJSONObject(i)
+                silinenNotlar[x.getString("id")] = SilinenNot(x.getString("id"), x.optString("a"), x.optLong("g"))
             }
         }
     }
@@ -128,7 +149,7 @@ class Koleksiyonlar(ctx: Context) {
     fun notYaz(adres: String, baslik: String, metin: String) {
         val a = anahtar(adres)
         val eski = notlar[a]
-        if (metin.isBlank() && eski?.vurgular.isNullOrEmpty()) notlar.remove(a)
+        if (metin.isBlank() && eski?.vurgular.isNullOrEmpty()) { if (notlar.remove(a) != null) izBirak(sayfaKimligi(a), a) }
         else notlar[a] = SayfaNotu(a, baslik.ifBlank { eski?.baslik.orEmpty() }, metin, eski?.vurgular.orEmpty(), System.currentTimeMillis())
         yaz()
     }
@@ -143,7 +164,11 @@ class Koleksiyonlar(ctx: Context) {
         yaz()
     }
 
-    fun notSil(adres: String) { notlar.remove(anahtar(adres)); yaz() }
+    fun notSil(adres: String) {
+        val a = anahtar(adres)
+        if (notlar.remove(a) != null) izBirak(sayfaKimligi(a), a)
+        yaz()
+    }
 
     /** `metneBaglanti`: web sayfasında adres metnin kendisine gider; PDF'te adres zaten sayfayı gösterir. */
     fun alintiEkle(sayfa: String, baslik: String, metin: String, metneBaglanti: Boolean = true): Alinti? {
@@ -155,9 +180,76 @@ class Koleksiyonlar(ctx: Context) {
         return a
     }
 
-    fun alintiSil(a: Alinti) { alintilar.removeAll { it.id == a.id }; yaz() }
+    fun alintiSil(a: Alinti) {
+        alintilar.filter { it.id == a.id }.forEach { izBirak(it.sid, it.adres) }
+        alintilar.removeAll { it.id == a.id }
+        yaz()
+    }
 
-    private fun yaz() {
+    private fun izBirak(id: String, adres: String) { silinenNotlar[id] = SilinenNot(id, adres, System.currentTimeMillis() / 1000) }
+
+    // ── Eşitleme (ana iş parçacığında çağrılır) ──
+    // Alıntılar kendi kimlikleriyle, sayfa notları adresten türeyen "sayfa-…" kimliğiyle gider.
+    // Sayfa notunun vurguları Linux'ta görünsün diye `quote` alanına boş satırla birleşik yazılır.
+
+    fun sayfaKimligi(adres: String): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(anahtar(adres).toByteArray())
+        return "sayfa-" + Sifre.onaltilik(h).take(24)
+    }
+
+    fun disaAktar(): List<SyncNot> {
+        val canli = mutableListOf<SyncNot>()
+        alintilar.filter { Sifre.webAdresi(it.adres) }.forEach {
+            canli += SyncNot(it.sid, it.adres, it.baslik, it.metin, it.not, it.koleksiyon, it.zaman / 1000, it.guncel, false)
+        }
+        notlar.values.filter { Sifre.webAdresi(it.adres) }.forEach {
+            val z = it.zaman / 1000
+            canli += SyncNot(sayfaKimligi(it.adres), it.adres, it.baslik, it.vurgular.joinToString("\n\n"), it.metin, "", z, z, false, it.vurgular)
+        }
+        val idler = canli.map { it.id }.toSet()
+        return canli + silinenNotlar.values.filter { it.id !in idler && Sifre.webAdresi(it.adres) }
+            .map { SyncNot(it.id, it.adres, "", "", "", "", 0, it.guncel, true) }
+    }
+
+    /** Birleştirilmiş kayıtları uygular (kuralı `SyncBundle.birlestir` işletir). Değişiklik olduysa true. */
+    fun uygula(kayitlar: List<SyncNot>): Boolean {
+        var oldu = false
+        val yerel = disaAktar().associateBy { it.id }
+        for (k in kayitlar) {
+            if (yerel[k.id] == k) continue
+            oldu = true
+            if (k.id.startsWith("sayfa-")) {
+                val a = notlar.keys.firstOrNull { sayfaKimligi(it) == k.id } ?: anahtar(k.adres)
+                if (k.silindi) { notlar.remove(a); silinenNotlar[k.id] = SilinenNot(k.id, k.adres, k.guncel) }
+                else {
+                    val vurgular = k.vurgular ?: k.alinti.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
+                    notlar[a] = SayfaNotu(a, k.sayfaBasligi, k.not, vurgular, k.guncel * 1000)
+                    silinenNotlar.remove(k.id)
+                }
+            } else {
+                val i = alintilar.indexOfFirst { it.sid == k.id }
+                if (k.silindi) {
+                    if (i >= 0) alintilar.removeAt(i)
+                    silinenNotlar[k.id] = SilinenNot(k.id, k.adres, k.guncel)
+                } else {
+                    val eski = alintilar.getOrNull(i)
+                    var yerelId = eski?.id ?: (k.olusturma * 1000).coerceAtLeast(1)
+                    while (eski == null && alintilar.any { it.id == yerelId }) yerelId++
+                    val a = Alinti(yerelId, k.alinti, k.adres, k.sayfaBasligi, k.olusturma * 1000, k.id, k.not, k.koleksiyon, k.guncel)
+                    if (i >= 0) alintilar[i] = a
+                    else {
+                        val yer = alintilar.indexOfFirst { it.zaman < a.zaman }
+                        if (yer < 0) alintilar.add(a) else alintilar.add(yer, a)
+                    }
+                    silinenNotlar.remove(k.id)
+                }
+            }
+        }
+        if (oldu) yaz(haberVer = false)
+        return oldu
+    }
+
+    private fun yaz(haberVer: Boolean = true) {
         val k = JSONArray()
         liste.forEach { x ->
             val og = JSONArray()
@@ -169,7 +261,13 @@ class Koleksiyonlar(ctx: Context) {
             n.put(JSONObject().put("a", x.adres).put("b", x.baslik).put("m", x.metin).put("v", JSONArray(x.vurgular)).put("z", x.zaman))
         }
         val a = JSONArray()
-        alintilar.forEach { x -> a.put(JSONObject().put("id", x.id).put("m", x.metin).put("a", x.adres).put("b", x.baslik).put("z", x.zaman)) }
-        runCatching { dosya.writeText(JSONObject().put("koleksiyonlar", k).put("notlar", n).put("alintilar", a).toString()) }
+        alintilar.forEach { x ->
+            a.put(JSONObject().put("id", x.id).put("m", x.metin).put("a", x.adres).put("b", x.baslik).put("z", x.zaman)
+                .put("sid", x.sid).put("not", x.not).put("kol", x.koleksiyon).put("g", x.guncel))
+        }
+        val s = JSONArray()
+        silinenNotlar.values.forEach { s.put(JSONObject().put("id", it.id).put("a", it.adres).put("g", it.guncel)) }
+        runCatching { dosya.writeText(JSONObject().put("koleksiyonlar", k).put("notlar", n).put("alintilar", a).put("silinen", s).toString()) }
+        if (haberVer) degisti()
     }
 }

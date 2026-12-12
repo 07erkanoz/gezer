@@ -22,8 +22,9 @@ Katlanabilir telefonlar için yazılmış, Android WebView tabanlı bir tarayıc
 - **Güncelleme:** yeni sürümleri bu depodan denetler, SHA-256 doğrulayıp kurar
 - **Klavye kısayolları** (Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+F ve diğerleri)
 - **UYAP / e-Tebligat köprüsü** (AvukatOS ile)
+- **Eşitleme:** bilgisayardaki Gezer ile yer imleri, notlar, alıntılar, açık sekmeler ("Diğer cihazlarda kaldığın yer") ve cihazlar arası paylaşım ("Cihaza gönder"). Bir kez QR ile eşleşilir; uçtan uca şifreli (ChaCha20-Poly1305).
 
-Geçmiş, yer imleri, şifreler ve notlar telefonda, uygulamanın kendi klasöründe durur. Gezer'in kendi sunucusu yoktur. "Çevir" komutu yalnız kullanıldığında sayfa adresini Google Çeviri'ye açar. Güncelleme denetimi günde en çok bir kez GitHub'a sürüm listesini sorar (Ayarlar'dan kapatılabilir). Site simgeleri doğrudan sitenin kendisinden alınır.
+Geçmiş, yer imleri, şifreler ve notlar telefonda, uygulamanın kendi klasöründe durur. Gezer'in kendi sunucusu yoktur. Eşitleme açılırsa yer imleri, notlar, açık sekmeler ve paylaşımlar LifeOS sunucusuna (ön tanımlı avukathesap.com) yalnız şifreli olarak gider; anahtar telefonda ve eşleştirilen cihazlarda kalır, sunucu içeriği okuyamaz. Eşitleme kurulmadıkça hiçbir şey gönderilmez. Protokol: Gezer Linux deposunda `docs/AKIS-PROTOKOLU.md`. "Çevir" komutu yalnız kullanıldığında sayfa adresini Google Çeviri'ye açar. Güncelleme denetimi günde en çok bir kez GitHub'a sürüm listesini sorar (Ayarlar'dan kapatılabilir). Site simgeleri doğrudan sitenin kendisinden alınır.
 
 ## Kurulum
 

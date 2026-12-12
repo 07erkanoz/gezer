@@ -2,11 +2,20 @@ package com.erkanoz.gezer.yerimi
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
+import com.erkanoz.gezer.esitleme.Sifre
+import com.erkanoz.gezer.esitleme.SyncYerImi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class YerImi(val baslik: String, val adres: String, val klasor: String = "")
+/** `id` ve `guncel` (Unix saniyesi) eşitleme içindir. */
+data class YerImi(val baslik: String, val adres: String, val klasor: String = "", val id: String = yeniKimlik(), val guncel: Long = simdiSn())
+
+private fun yeniKimlik() = com.erkanoz.gezer.esitleme.Sifre.rastgeleKimlik()
+private fun simdiSn() = System.currentTimeMillis() / 1000
+
+/** Silinen yer iminin izi: eşitlemede silme diğer cihazlara böyle gider. */
+data class SilinenYerImi(val adres: String, val id: String, val guncel: Long)
 
 /**
  * Yer imleri (sık kullanılanlar) ve Chrome'dan aktarım.
@@ -16,24 +25,34 @@ data class YerImi(val baslik: String, val adres: String, val klasor: String = ""
  * dışa aktaramaz ama yer imleri hesapla eşitlendiği için bilgisayardaki
  * dosya aynıdır. Edge, Firefox, Samsung Internet ve Opera da bu biçimi verir.
  */
-class YerImleri(ctx: Context) {
-    private val dosya = File(ctx.filesDir, "yerimleri.json")
+class YerImleri(private val dosya: File, hazirlariEkle: () -> Boolean = { false }) {
+    /** İlk açılışta (güncellemeyle gelenlere de bir kez) hazır kısayollar eklenir. */
+    constructor(ctx: Context) : this(File(ctx.filesDir, "yerimleri.json"), {
+        val t = ctx.getSharedPreferences("gezer", Context.MODE_PRIVATE)
+        !t.getBoolean("hazirKisayollar1", false).also { if (!it) t.edit().putBoolean("hazirKisayollar1", true).apply() }
+    })
     val liste = mutableStateListOf<YerImi>()
+    /** Anahtar: adres. Kalıcı; dosyada `silindi: true` kayıtları. */
+    private val silinenler = LinkedHashMap<String, SilinenYerImi>()
+    /** Kullanıcı bir şeyi değiştirince (eşitleme birleştirmesi hariç). */
+    var degisti: () -> Unit = {}
 
     init {
         runCatching {
             val d = JSONArray(dosya.readText())
             for (i in 0 until d.length()) {
                 val o = d.getJSONObject(i)
-                liste.add(YerImi(o.getString("baslik"), o.getString("adres"), o.optString("klasor")))
+                val adres = o.getString("adres")
+                // Eski kayıtlarda kimlik ve zaman yok: 0 → ilk eşitlemede uzaktaki her sürüm kazanır.
+                val id = o.optString("id").ifEmpty { yeniKimlik() }
+                val guncel = o.optLong("guncel", 0)
+                if (o.optBoolean("silindi")) silinenler[adres] = SilinenYerImi(adres, id, guncel)
+                else liste.add(YerImi(o.optString("baslik"), adres, o.optString("klasor"), id, guncel))
             }
         }
-        // İlk açılışta (güncellemeyle gelenlere de bir kez) hazır kısayollar.
-        val t = ctx.getSharedPreferences("gezer", Context.MODE_PRIVATE)
-        if (!t.getBoolean("hazirKisayollar1", false)) {
+        if (hazirlariEkle()) {
             HAZIR.reversed().forEach { (b, a) -> if (!kayitli(a)) liste.add(0, YerImi(b, a)) }
             yaz()
-            t.edit().putBoolean("hazirKisayollar1", true).apply()
         }
     }
 
@@ -46,7 +65,10 @@ class YerImleri(ctx: Context) {
         val i = liste.indexOfFirst { it.adres == eskiAdres }
         if (i < 0 || !adres.startsWith("http")) return
         if (adres != eskiAdres && kayitli(adres)) return
-        liste[i] = liste[i].copy(baslik = baslik.ifBlank { adres }, adres = adres)
+        val eski = liste[i]
+        if (adres != eskiAdres) { silinenler[eskiAdres] = SilinenYerImi(eskiAdres, eski.id, simdiSn()); silinenler.remove(adres) }
+        liste[i] = eski.copy(baslik = baslik.ifBlank { adres }, adres = adres,
+            id = if (adres != eskiAdres) yeniKimlik() else eski.id, guncel = simdiSn())
         yaz()
     }
 
@@ -54,25 +76,61 @@ class YerImleri(ctx: Context) {
 
     fun ekle(baslik: String, adres: String) {
         if (kayitli(adres) || !adres.startsWith("http")) return
+        silinenler.remove(adres)
         liste.add(0, YerImi(baslik.ifBlank { adres }, adres))
         yaz()
     }
 
-    fun cikar(adres: String) { liste.removeAll { it.adres == adres }; yaz() }
+    fun cikar(adres: String) {
+        val s = simdiSn()
+        liste.filter { it.adres == adres }.forEach { silinenler[adres] = SilinenYerImi(adres, it.id, s) }
+        liste.removeAll { it.adres == adres }
+        yaz()
+    }
 
     /** Döner: kaç yeni yer imi eklendi. */
     fun aktar(html: String): Int {
         val mevcut = liste.map { it.adres }.toMutableSet()
         val yeni = NetscapeYerImleri.coz(html).filter { mevcut.add(it.adres) }
+        yeni.forEach { silinenler.remove(it.adres) }
         liste.addAll(yeni)
         yaz()
         return yeni.size
     }
 
-    private fun yaz() {
+    // ── Eşitleme (ana iş parçacığında çağrılır) ──
+
+    fun disaAktar(): List<SyncYerImi> =
+        liste.filter { Sifre.webAdresi(it.adres) }.map { SyncYerImi(it.id, it.baslik, it.adres, it.klasor, it.guncel, false) } +
+            silinenler.values.filter { s -> Sifre.webAdresi(s.adres) && liste.none { it.adres == s.adres } }
+                .map { SyncYerImi(it.id, "", it.adres, "", it.guncel, true) }
+
+    /** Birleştirilmiş kayıtları uygular (kuralı `SyncBundle.birlestir` işletir). Değişiklik olduysa true. */
+    fun uygula(kayitlar: List<SyncYerImi>): Boolean {
+        var oldu = false
+        for (k in kayitlar) {
+            val i = liste.indexOfFirst { it.adres == k.adres }
+            if (k.silindi) {
+                if (i >= 0) { liste.removeAt(i); oldu = true }
+                val s = SilinenYerImi(k.adres, k.id, k.guncel)
+                if (silinenler[k.adres] != s) { silinenler[k.adres] = s; oldu = true }
+            } else {
+                val yeni = YerImi(k.baslik.ifBlank { k.adres }, k.adres, k.klasor, k.id.ifEmpty { yeniKimlik() }, k.guncel)
+                if (i < 0) { liste.add(0, yeni); oldu = true }
+                else if (liste[i] != yeni) { liste[i] = yeni; oldu = true }
+                if (silinenler.remove(k.adres) != null) oldu = true
+            }
+        }
+        if (oldu) yaz(haberVer = false)
+        return oldu
+    }
+
+    private fun yaz(haberVer: Boolean = true) {
         val d = JSONArray()
-        liste.forEach { d.put(JSONObject().put("baslik", it.baslik).put("adres", it.adres).put("klasor", it.klasor)) }
+        liste.forEach { d.put(JSONObject().put("baslik", it.baslik).put("adres", it.adres).put("klasor", it.klasor).put("id", it.id).put("guncel", it.guncel)) }
+        silinenler.values.forEach { d.put(JSONObject().put("adres", it.adres).put("id", it.id).put("guncel", it.guncel).put("silindi", true)) }
         runCatching { dosya.writeText(d.toString()) }
+        if (haberVer) degisti()
     }
 }
 
