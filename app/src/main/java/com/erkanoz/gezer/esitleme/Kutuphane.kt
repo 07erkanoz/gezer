@@ -4,11 +4,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-/** `lib` bloğundaki yer imi. Zamanlar Unix saniyesi. */
+/**
+ * `lib` bloğundaki yer imi. Zamanlar Unix saniyesi. `pos`: klasör içindeki sıra (0 = sırasız, JSON'da yok).
+ * `ek`: bu sürümün tanımadığı alanlar (JSON nesnesi metni); yeniden yazarken aynen geri konur.
+ */
 data class SyncYerImi(
     val id: String, val baslik: String, val adres: String, val klasor: String,
-    val guncel: Long, val silindi: Boolean,
-)
+    val guncel: Long, val silindi: Boolean, val pos: Double = 0.0, val ek: String = "",
+) {
+    companion object {
+        val BILINEN = setOf("id", "title", "url", "folder", "updatedAt", "deleted", "pos")
+    }
+}
 
 /**
  * `lib` bloğundaki not ya da alıntı (Linux'ta `QuoteNote`). `vurgular` Android'e özgü ek alandır
@@ -27,8 +34,11 @@ data class SyncBundle(val yerImleri: List<SyncYerImi>, val notlar: List<SyncNot>
         .put("exportedAt", disaAktarma)
         .put("bookmarks", JSONArray().apply {
             yerImleri.forEach {
-                put(JSONObject().put("id", it.id).put("title", it.baslik).put("url", it.adres).put("folder", it.klasor)
-                    .put("updatedAt", it.guncel).put("deleted", it.silindi))
+                val o = it.ek.takeIf { e -> e.isNotEmpty() }?.let { e -> runCatching { JSONObject(e) }.getOrNull() } ?: JSONObject()
+                o.put("id", it.id).put("title", it.baslik).put("url", it.adres).put("folder", it.klasor)
+                    .put("updatedAt", it.guncel).put("deleted", it.silindi)
+                if (it.pos != 0.0) o.put("pos", it.pos)
+                put(o)
             }
         })
         .put("notes", JSONArray().apply {
@@ -44,7 +54,7 @@ data class SyncBundle(val yerImleri: List<SyncYerImi>, val notlar: List<SyncNot>
 
     /** Sıra ve dışa aktarma zamanından bağımsız içerik özeti (son yüklenenle karşılaştırmak için). */
     fun ozet(): String {
-        val b = yerImleri.map { "${it.adres}|${it.baslik}|${it.klasor}|${it.guncel}|${it.silindi}" }.sorted()
+        val b = yerImleri.map { "${it.adres}|${it.baslik}|${it.klasor}|${it.guncel}|${it.silindi}|${it.pos}|${it.ek}" }.sorted()
         val n = notlar.map { "${it.id}|${it.guncel}|${it.silindi}|${it.adres}|${it.alinti.length}|${it.not.length}" }.sorted()
         val md = MessageDigest.getInstance("SHA-256")
         (b + "##" + n).forEach { md.update(it.toByteArray()); md.update(0) }
@@ -62,8 +72,11 @@ data class SyncBundle(val yerImleri: List<SyncYerImi>, val notlar: List<SyncNot>
                 val x = bm.optJSONObject(i) ?: return@mapNotNull null
                 val adres = x.optString("url")
                 if (!Sifre.webAdresi(adres)) return@mapNotNull null
+                val pos = x.optDouble("pos", 0.0).takeIf { it.isFinite() } ?: 0.0
+                val ek = JSONObject().also { e -> x.keys().forEach { k -> if (k !in SyncYerImi.BILINEN) e.put(k, x.get(k)) } }
                 SyncYerImi(x.optString("id").take(64), x.optString("title").take(500), adres.take(4000),
-                    x.optString("folder").take(300), x.optLong("updatedAt").coerceAtLeast(0), x.optBoolean("deleted"))
+                    x.optString("folder").take(300), x.optLong("updatedAt").coerceAtLeast(0), x.optBoolean("deleted"),
+                    pos, if (ek.length() == 0) "" else ek.toString().takeIf { it.length <= 4000 } ?: "")
             }
             val notlar = (0 until nt.length()).mapNotNull { i ->
                 val x = nt.optJSONObject(i) ?: return@mapNotNull null

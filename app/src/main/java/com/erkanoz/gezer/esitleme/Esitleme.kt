@@ -91,9 +91,19 @@ class Esitleme(private val app: GezerApp) {
         varsayilanAd = "Gezer · " + (Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"),
     ).also { m -> m.degisti = { ana.post { surum++ } } }
 
+    /** Şifre kasasının `vault` bloğuyla eşitlenmesi (kapalıyken kasa halkaya hiç gitmez). */
+    private val kasaEsitleyici = com.erkanoz.gezer.kasa.KasaEsitleyici(app, app.kasa, ::durt).also { motor.kasa = it }
+
     // Compose'dan okunan özellikler (surum'a abone olur)
     val bagli: Boolean get() { surum; return motor.bagli }
     val aktif: Boolean get() { surum; return motor.aktif }
+    val sifreler: Boolean get() { surum; return kasaEsitleyici.acik }
+
+    fun sifreleriAc(e: androidx.fragment.app.FragmentActivity, hata: (String) -> Unit) {
+        kasaEsitleyici.ac(e, hata) { motor.kasaSifirla(); surum++; simdi() }
+    }
+
+    fun sifreleriKapat() { kasaEsitleyici.kapat(); surum++ }
 
     init {
         app.yerImleri.degisti = ::durt

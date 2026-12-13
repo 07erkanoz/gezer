@@ -53,6 +53,12 @@ class SifreKasasi(private val ctx: Context) {
     private val tercihler = ctx.getSharedPreferences("kasa", Context.MODE_PRIVATE)
     val kayitlar = mutableStateListOf<Kayit>()
 
+    /** Kullanıcının değişiklikleri (eşitleme bunları `vault` bloğuna taşır). Eşitlemenin kendi uyguladıkları bildirilmez. */
+    var kaydedildi: (koken: String, kullanici: String, sifre: String) -> Unit = { _, _, _ -> }
+    var silindi: (koken: String, kullanici: String) -> Unit = { _, _ -> }
+    var geriAlindi: (koken: String, kullanici: String) -> Unit = { _, _ -> }
+    var aslaEklendi: (koken: String) -> Unit = {}
+
     private companion object {
         const val ANAHTAR = "gezer_kasa_v1"
         const val CIFT = "gezer_kasa_v2"
@@ -70,9 +76,12 @@ class SifreKasasi(private val ctx: Context) {
     fun kokeneGore(koken: String) = kayitlar.filter { it.koken == koken }
 
     fun asla(koken: String) = tercihler.getStringSet("asla", emptySet())!!.contains(koken)
-    fun aslaEkle(koken: String) {
-        val s = tercihler.getStringSet("asla", emptySet())!!.toMutableSet().apply { add(koken) }
+    fun aslaListesi(): Set<String> = tercihler.getStringSet("asla", emptySet())!!.toSet()
+    fun aslaEkle(koken: String, haberVer: Boolean = true) {
+        val s = tercihler.getStringSet("asla", emptySet())!!.toMutableSet()
+        if (!s.add(koken)) return
         tercihler.edit().putStringSet("asla", s).apply()
+        if (haberVer) aslaEklendi(koken)
     }
 
     // ── DOĞRULAMA ────────────────────────────────────────────────────────────
@@ -170,7 +179,20 @@ class SifreKasasi(private val ctx: Context) {
         return silinen
     }
 
-    fun kaydetSessiz(koken: String, kullanici: String, sifre: String): Pair<Long, Kayit?> {
+    fun kaydetSessiz(koken: String, kullanici: String, sifre: String): Pair<Long, Kayit?> =
+        kaydet(koken, kullanici, sifre, System.currentTimeMillis()).also { kaydedildi(koken, kullanici, sifre) }
+
+    /** Öteki cihazdan gelen girişi yazar (doğrulama gerekmez; bildirilmez). */
+    fun iceAktar(koken: String, kullanici: String, sifre: String, eklendi: Long) { kaydet(koken, kullanici, sifre, eklendi) }
+
+    /** Öteki cihazda silinen girişi kaldırır (bildirilmez). */
+    fun kaldir(koken: String, kullanici: String): Boolean {
+        val oldu = kayitlar.removeAll { it.koken == koken && it.kullanici == kullanici }
+        if (oldu) yaz()
+        return oldu
+    }
+
+    private fun kaydet(koken: String, kullanici: String, sifre: String, eklendi: Long): Pair<Long, Kayit?> {
         val aes = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, aes) }
         val sifreli = c.doFinal(sifre.toByteArray(Charsets.UTF_8))
@@ -181,7 +203,7 @@ class SifreKasasi(private val ctx: Context) {
         val b64 = { b: ByteArray -> Base64.encodeToString(b, Base64.NO_WRAP) }
         val sira = kayitlar.indexOfFirst { it.koken == koken && it.kullanici == kullanici }
         val onceki = kayitlar.getOrNull(sira)
-        val yeni = Kayit(onceki?.id ?: System.nanoTime(), koken, kullanici, b64(c.iv), b64(sifreli), System.currentTimeMillis(), b64(sar))
+        val yeni = Kayit(onceki?.id ?: System.nanoTime(), koken, kullanici, b64(c.iv), b64(sifreli), eklendi, b64(sar))
         if (sira >= 0) kayitlar[sira] = yeni else kayitlar.add(yeni)
         yaz()
         return yeni.id to onceki
@@ -191,8 +213,10 @@ class SifreKasasi(private val ctx: Context) {
     fun geriAl(b: KayitBildirimi) {
         val sira = kayitlar.indexOfFirst { it.id == b.kayitId }
         if (sira < 0) return
+        val k = kayitlar[sira]
         if (b.onceki != null) kayitlar[sira] = b.onceki else kayitlar.removeAt(sira)
         yaz()
+        geriAlindi(k.koken, k.kullanici)
     }
 
     /** Çöz. Kasa kilitliyse `UserNotAuthenticatedException` fırlatır. */
@@ -206,7 +230,7 @@ class SifreKasasi(private val ctx: Context) {
         return String(c.doFinal(Base64.decode(k.sifreli, Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
-    fun sil(k: Kayit) { kayitlar.removeAll { it.id == k.id }; yaz() }
+    fun sil(k: Kayit) { kayitlar.removeAll { it.id == k.id }; yaz(); silindi(k.koken, k.kullanici) }
 
     // ── DOSYA ────────────────────────────────────────────────────────────────
 

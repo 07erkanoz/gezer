@@ -9,7 +9,11 @@ import org.json.JSONObject
 import java.io.File
 
 /** `id` ve `guncel` (Unix saniyesi) eşitleme içindir. */
-data class YerImi(val baslik: String, val adres: String, val klasor: String = "", val id: String = yeniKimlik(), val guncel: Long = simdiSn())
+data class YerImi(
+    val baslik: String, val adres: String, val klasor: String = "", val id: String = yeniKimlik(), val guncel: Long = simdiSn(),
+    /** Klasör içindeki sıra (Linux'tan); 0 = sırasız. `ek`: eşitlemede tanınmayan alanlar, aynen korunur. */
+    val pos: Double = 0.0, val ek: String = "",
+)
 
 private fun yeniKimlik() = com.erkanoz.gezer.esitleme.Sifre.rastgeleKimlik()
 private fun simdiSn() = System.currentTimeMillis() / 1000
@@ -47,7 +51,7 @@ class YerImleri(private val dosya: File, hazirlariEkle: () -> Boolean = { false 
                 val id = o.optString("id").ifEmpty { yeniKimlik() }
                 val guncel = o.optLong("guncel", 0)
                 if (o.optBoolean("silindi")) silinenler[adres] = SilinenYerImi(adres, id, guncel)
-                else liste.add(YerImi(o.optString("baslik"), adres, o.optString("klasor"), id, guncel))
+                else liste.add(YerImi(o.optString("baslik"), adres, o.optString("klasor"), id, guncel, o.optDouble("pos", 0.0), o.optString("ek")))
             }
         }
         if (hazirlariEkle()) {
@@ -101,7 +105,7 @@ class YerImleri(private val dosya: File, hazirlariEkle: () -> Boolean = { false 
     // ── Eşitleme (ana iş parçacığında çağrılır) ──
 
     fun disaAktar(): List<SyncYerImi> =
-        liste.filter { Sifre.webAdresi(it.adres) }.map { SyncYerImi(it.id, it.baslik, it.adres, it.klasor, it.guncel, false) } +
+        liste.filter { Sifre.webAdresi(it.adres) }.map { SyncYerImi(it.id, it.baslik, it.adres, it.klasor, it.guncel, false, it.pos, it.ek) } +
             silinenler.values.filter { s -> Sifre.webAdresi(s.adres) && liste.none { it.adres == s.adres } }
                 .map { SyncYerImi(it.id, "", it.adres, "", it.guncel, true) }
 
@@ -115,19 +119,35 @@ class YerImleri(private val dosya: File, hazirlariEkle: () -> Boolean = { false 
                 val s = SilinenYerImi(k.adres, k.id, k.guncel)
                 if (silinenler[k.adres] != s) { silinenler[k.adres] = s; oldu = true }
             } else {
-                val yeni = YerImi(k.baslik.ifBlank { k.adres }, k.adres, k.klasor, k.id.ifEmpty { yeniKimlik() }, k.guncel)
+                val yeni = YerImi(k.baslik.ifBlank { k.adres }, k.adres, k.klasor, k.id.ifEmpty { yeniKimlik() }, k.guncel, k.pos, k.ek)
                 if (i < 0) { liste.add(0, yeni); oldu = true }
                 else if (liste[i] != yeni) { liste[i] = yeni; oldu = true }
                 if (silinenler.remove(k.adres) != null) oldu = true
             }
         }
-        if (oldu) yaz(haberVer = false)
+        if (oldu) { sirala(); yaz(haberVer = false) }
         return oldu
+    }
+
+    /**
+     * Linux sırası: klasör içinde `pos` artan, sonra en yeni önce. Yalnız sıralı kayıt varsa uygulanır
+     * (yoksa telefondaki sıra olduğu gibi kalır). Klasörler ilk göründükleri yerde kalır.
+     */
+    private fun sirala() {
+        if (liste.none { it.pos != 0.0 }) return
+        val klasorSirasi = liste.map { it.klasor }.distinct()
+        val yeni = liste.sortedWith(compareBy<YerImi> { klasorSirasi.indexOf(it.klasor) }.thenBy { it.pos }.thenByDescending { it.guncel })
+        if (yeni != liste.toList()) { liste.clear(); liste.addAll(yeni) }
     }
 
     private fun yaz(haberVer: Boolean = true) {
         val d = JSONArray()
-        liste.forEach { d.put(JSONObject().put("baslik", it.baslik).put("adres", it.adres).put("klasor", it.klasor).put("id", it.id).put("guncel", it.guncel)) }
+        liste.forEach {
+            val o = JSONObject().put("baslik", it.baslik).put("adres", it.adres).put("klasor", it.klasor).put("id", it.id).put("guncel", it.guncel)
+            if (it.pos != 0.0) o.put("pos", it.pos)
+            if (it.ek.isNotEmpty()) o.put("ek", it.ek)
+            d.put(o)
+        }
         silinenler.values.forEach { d.put(JSONObject().put("adres", it.adres).put("id", it.id).put("guncel", it.guncel).put("silindi", true)) }
         runCatching { dosya.writeText(d.toString()) }
         if (haberVer) degisti()

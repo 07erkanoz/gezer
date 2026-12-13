@@ -74,6 +74,8 @@ class EsitlemeMotoru(
         const val VARSAYILAN_SUNUCU = "https://avukathesap.com"
         private const val API = "/api/gezer/v1"
         private const val LIB = "lib"
+        private const val KASA = "vault"
+        private const val DESTEKSIZ = "Sunucu şifre eşitlemesini henüz desteklemiyor."
         private const val EN_COK_PAYLASIM = 500
     }
 
@@ -93,6 +95,8 @@ class EsitlemeMotoru(
     private var yerelSekmeler: List<SekmeRef> = emptyList()
     private var libSurum = 0L
     private var libOzet = ""
+    private var kasaSurum = 0L
+    private var kasaOzet = ""
     private var sekmeOzet = ""
     private var paylasimSira = 0L
     private val blokSurumleri = HashMap<String, Long>()
@@ -105,6 +109,9 @@ class EsitlemeMotoru(
     val calisiyor: Boolean get() = mesgul.get()
     val bagli: Boolean get() = synchronized(kilit) { baglanti != null }
     val bekleyen: Int get() = synchronized(kilit) { gidenKutusu.size }
+
+    /** Şifre kasası (`vault` bloğu); null ya da `disaAktar()` null ise şifreler eşitlenmez. */
+    @Volatile var kasa: KasaKaynagi? = null
 
     init { oku() }
 
@@ -128,6 +135,7 @@ class EsitlemeMotoru(
             }
             yerelSekmeler = o.optJSONArray("localTabs").nesneler().map { SekmeRef(it.optString("url"), it.optString("title")) }
             libSurum = o.optLong("libVer"); libOzet = o.optString("libHash"); sekmeOzet = o.optString("tabsHash")
+            kasaSurum = o.optLong("vaultVer"); kasaOzet = o.optString("vaultHash")
             paylasimSira = o.optLong("itemSeq"); sonEsitleme = o.optLong("lastSync"); okunmamis = o.optInt("unread")
             o.optJSONObject("blobVers")?.let { b -> b.keys().forEach { blokSurumleri[it] = b.optLong(it) } }
         }
@@ -149,6 +157,7 @@ class EsitlemeMotoru(
                 })
                 .put("localTabs", sekmeJson(yerelSekmeler))
                 .put("libVer", libSurum).put("libHash", libOzet).put("tabsHash", sekmeOzet).put("itemSeq", paylasimSira)
+                .put("vaultVer", kasaSurum).put("vaultHash", kasaOzet)
                 .put("blobVers", JSONObject(blokSurumleri as Map<*, *>)).put("lastSync", sonEsitleme).put("unread", okunmamis)
                 .toString()
         }
@@ -262,11 +271,14 @@ class EsitlemeMotoru(
     private fun baglan(b: Baglanti) {
         synchronized(kilit) {
             baglanti = b; etkin = true; sunucu = b.sunucu
-            libSurum = 0; libOzet = ""; sekmeOzet = ""; paylasimSira = 0
+            libSurum = 0; libOzet = ""; sekmeOzet = ""; paylasimSira = 0; kasaSurum = 0; kasaOzet = ""
             blokSurumleri.clear(); uzakSekmeler = emptyList(); cihazlar = emptyList()
         }
         yaz(); hataKoy("")
     }
+
+    /** Şifre eşitlemesi yeniden açılınca uzaktaki kasa baştan okunsun. */
+    fun kasaSifirla() { synchronized(kilit) { kasaSurum = 0; kasaOzet = "" }; yaz() }
 
     /** Bağlantıyı unutur; yer imleri ve notlara dokunmaz. */
     private fun unut(mesaj: String) {
@@ -398,6 +410,9 @@ class EsitlemeMotoru(
             }
         }
 
+        // 3b) Şifre kasası: aynı yol, ayrı blok. Yerel boşsa ve uzakta blok yoksa yüklenmez.
+        kasa?.let { k -> kasaTuru(k, anahtar, bloklar[KASA] ?: 0L, Sifre.aad(b.halka, KASA)) { y, yol, g -> cagir(y, yol, g) } }
+
         // 4) Sekmeler: bu cihazınkini yükle, diğerlerininkini indir
         val sekmeAnahtari = "tabs-${b.cihaz}"
         val benimkiler = synchronized(kilit) { yerelSekmeler }
@@ -447,6 +462,47 @@ class EsitlemeMotoru(
         }
         if (yeni > 0) synchronized(kilit) { okunmamis += yeni }
     }
+
+    private fun kasaTuru(k: KasaKaynagi, anahtar: ByteArray, ilkSurum: Long, kasaAad: String, cagir: (String, String, JSONObject?) -> Yanit) {
+        fun bekle(y: Yanit): JSONObject = if (y.kod == 200) y.govde else throw EsitlemeHatasi(sunucuHatasi(y))
+        if (k.disaAktar() == null) return
+        var uzakSurum = ilkSurum
+        for (deneme in 0 until 3) {
+            if (uzakSurum != synchronized(kilit) { kasaSurum } && uzakSurum > 0) {
+                val g = cagir("GET", "/blob?key=$KASA", null)
+                if (g.kod == 400 || g.kod == 404) { kasaUyari = DESTEKSIZ; return }
+                val blok = bekle(g)
+                val surum = blok.optLong("ver", uzakSurum)
+                val duz = blok.optString("data").takeIf { it.isNotEmpty() }?.let { Sifre.ac(anahtar, kasaAad, it) }
+                    ?: throw EsitlemeHatasi("Eşitlenen şifreler çözülemedi (anahtar uyuşmuyor).")
+                val uzak = runCatching { KasaBundle.coz(JSONObject(duz.toString(Charsets.UTF_8))) }.getOrNull()
+                    ?: throw EsitlemeHatasi("Eşitlenen şifreler okunamadı.")
+                duz.fill(0.toByte())
+                k.birlestir(uzak)
+                synchronized(kilit) { kasaSurum = surum }
+                uzakSurum = surum
+            }
+            val yerel = k.disaAktar() ?: return
+            val ozet = yerel.ozet()
+            val (taban, sonOzet) = synchronized(kilit) { kasaSurum to kasaOzet }
+            if (ozet == sonOzet && taban == uzakSurum) break
+            if (yerel.bos() && uzakSurum == 0L) break
+            val duz = yerel.json().toString().toByteArray()
+            val govde = JSONObject().put("base", taban).put("data", Sifre.muhurle(anahtar, kasaAad, duz))
+            duz.fill(0.toByte())
+            val y = cagir("PUT", "/blob?key=$KASA", govde)
+            when (y.kod) {
+                200 -> { synchronized(kilit) { kasaSurum = y.govde.optLong("ver", taban + 1); kasaOzet = ozet }; kasaUyari = ""; break }
+                409 -> uzakSurum = y.govde.optLong("ver", uzakSurum + 1)
+                // Eski sunucu `vault` anahtarını tanımaz: yer imi ve sekme eşitlemesi bozulmasın, yalnız uyarılır.
+                400, 404 -> { kasaUyari = DESTEKSIZ; return }
+                else -> throw EsitlemeHatasi(sunucuHatasi(y))
+            }
+        }
+    }
+
+    /** Şifre eşitlemesine özgü, öteki eşitlemeyi durdurmayan uyarı (boşsa sorun yok). */
+    @Volatile var kasaUyari: String = ""; private set
 
     // ── HTTP ──
 

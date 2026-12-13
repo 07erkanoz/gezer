@@ -173,6 +173,10 @@ internal fun ColumnScope.EsitlemePaneli(e: MainActivity, ui: ArayuzDurumu) {
         } else {
             AnahtarSatiri("Eşitleme açık", sonEsitlemeYazisi(m.sonEsitleme) +
                 if (m.bekleyen > 0) " · ${m.bekleyen} paylaşım gönderilmeyi bekliyor" else "", m.aktif) { es.etkinlestir(it) }
+            AnahtarSatiri("Şifreler", m.kasaUyari.ifEmpty { "Kayıtlı şifreler de halkadaki cihazlarla eşitlenir (uçtan uca şifreli). " +
+                "Açarken parmak izi ya da ekran kilidi sorulur." }, es.sifreler) { ac ->
+                if (ac) es.sifreleriAc(e) { e.bildir(it) } else es.sifreleriKapat()
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { es.simdi() }, enabled = m.aktif && !m.calisiyor,
                     colors = ButtonDefaults.buttonColors(containerColor = Renk.Yazi, contentColor = Renk.Murekkep)) {
