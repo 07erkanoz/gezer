@@ -362,7 +362,9 @@ class EsitlemeMotoru(
 
         // 2) Giden paylaşımlar
         for (p in synchronized(kilit) { gidenKutusu }) {
-            val govde = JSONObject().put("data", Sifre.muhurle(anahtar, aad("item"), p.json().toString().toByteArray())).put("target", p.hedef)
+            // Alıcı gönderenin adını kartta gösterir (Linux `from`/`fromId` okur); sunucu yine `by` ile doğrular.
+            val tel = p.copy(gonderen = synchronized(kilit) { cihazAdi }, gonderenId = b.cihaz).json()
+            val govde = JSONObject().put("data", Sifre.muhurle(anahtar, aad("item"), tel.toString().toByteArray())).put("target", p.hedef)
             val y = cagir("POST", "/items", govde)
             if (y.kod == 200 || y.kod == 400 || y.kod == 413) synchronized(kilit) { gidenKutusu = gidenKutusu.filter { it.id != p.id } }
             else throw EsitlemeHatasi(sunucuHatasi(y))

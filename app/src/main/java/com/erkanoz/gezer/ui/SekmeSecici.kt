@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
@@ -258,6 +259,12 @@ private fun GrupMenusu(e: MainActivity, s: Sekme, acik: Boolean, kapat: () -> Un
         androidx.compose.material3.DropdownMenuItem(text = { Text("Yeni grup…") }, leadingIcon = { Icon(Icons.Filled.Add, null) },
             onClick = { kapat(); yeniGrup() })
         if (s.grup != null) androidx.compose.material3.DropdownMenuItem(text = { Text("Gruptan çıkar") }, onClick = { y.grubaAl(s, null); kapat() })
+        val adres = s.webView?.url ?: s.adres
+        if (e.app.esitleme.bagli && com.erkanoz.gezer.esitleme.Sifre.webAdresi(adres)) {
+            androidx.compose.material3.HorizontalDivider()
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Cihazda aç…") }, leadingIcon = { Icon(Icons.Filled.Devices, null) },
+                onClick = { kapat(); e.ui.cihazaGonder = adres to s.gorunenBaslik })
+        }
     }
 }
 

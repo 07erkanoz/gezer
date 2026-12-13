@@ -438,7 +438,10 @@ class MainActivity : FragmentActivity() {
             sekmeler.sekmeler.filter { !it.gizli }.sortedByDescending { it.sonKullanim }
                 .map { com.erkanoz.gezer.esitleme.SekmeRef(it.webView?.url ?: it.adres, it.gorunenBaslik) }
         }
-        es.gelince = { p -> bildir("${p.gonderen}: ${p.baslik.ifBlank { p.adres.ifBlank { p.metin } }.take(80)} · Ayarlar › Eşitleme") }
+        es.gelince = { p ->
+            if (p.adres.isNotEmpty()) { if (ui.gelenSekmeler.none { it.id == p.id }) ui.gelenSekmeler.add(p) }
+            else bildir("${p.gonderen}: ${p.baslik.ifBlank { p.metin }.take(80)} · Ayarlar › Eşitleme")
+        }
     }
 
     override fun onStart() {

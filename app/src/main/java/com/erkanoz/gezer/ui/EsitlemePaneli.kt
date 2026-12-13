@@ -50,7 +50,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -317,12 +319,12 @@ fun CihazaGonderPenceresi(e: MainActivity, adres: String, baslik: String, kapat:
     val ben = es.motor.baglanti?.cihaz
     val digerleri = es.motor.cihazlar.filter { it.id != ben }
     fun gonder(hedef: String, ad: String) {
-        if (es.gonder(hedef, "link", baslik, adres, "")) e.bildir("$ad cihazına gönderildi")
+        if (es.gonder(hedef, "tab", baslik, adres, "")) e.bildir("$ad cihazına gönderildi")
         kapat()
     }
     GezerUyariPenceresi(
         onDismissRequest = kapat,
-        title = { Text("Cihaza gönder") },
+        title = { Text("Cihazda aç") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(baslik.ifBlank { adres }, color = Renk.Soluk, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -343,6 +345,26 @@ fun CihazaGonderPenceresi(e: MainActivity, adres: String, baslik: String, kapat:
         },
         confirmButton = { TextButton(onClick = kapat) { Text("Vazgeç") } },
     )
+}
+
+/** Öteki cihazdan gelen sekme: "<cihaz> cihazından · <başlık> · Aç". */
+@Composable
+fun GelenSekmeKarti(e: MainActivity, p: Paylasim, sayi: Int, modifier: Modifier, kapat: () -> Unit) {
+    Row(
+        modifier.padding(horizontal = 12.dp, vertical = 84.dp).widthIn(max = 520.dp).fillMaxWidth()
+            .shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+            .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Devices, null, Modifier.size(20.dp), tint = Renk.Soluk)
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text("${p.gonderen} cihazından" + if (sayi > 1) " · +${sayi - 1}" else "", color = Renk.Soluk, fontSize = 12.sp, maxLines = 1)
+            Text(p.baslik.ifBlank { p.adres }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = { kapat(); e.sekmeler.yeni(p.adres) }) { Text("Aç") }
+        IconButton(onClick = kapat) { Icon(Icons.Filled.Close, "Kapat", Modifier.size(18.dp)) }
+    }
 }
 
 // ── Davet QR'ı ───────────────────────────────────────────────────────────────

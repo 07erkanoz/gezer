@@ -20,8 +20,8 @@ android {
         applicationId = "com.erkanoz.gezer"
         minSdk = 33
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.1.14"
+        versionCode = 16
+        versionName = "0.1.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -45,7 +45,7 @@ android {
             initWith(getByName("debug"))
             matchingFallbacks += listOf("debug")
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-deneme.14"
+            versionNameSuffix = "-deneme.15"
             manifestPlaceholders["uygulamaAdi"] = "Gezer Deneme"
             buildConfigField("boolean", "AVUKATOS_YEREL", "false")
         }

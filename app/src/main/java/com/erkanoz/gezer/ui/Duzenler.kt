@@ -250,6 +250,7 @@ fun TarayiciEkrani(e: MainActivity) {
             if (panelAcik) UstKatman({ ui.panel = Panel.YOK }, bulanik = true) { PanelKatmani(e, ui, genis && !masa) }
             ui.qr?.let { QrPenceresi(e, it) { ui.qr = null } }
             ui.cihazaGonder?.let { (adres, baslik) -> CihazaGonderPenceresi(e, adres, baslik) { ui.cihazaGonder = null } }
+            ui.gelenSekmeler.firstOrNull()?.let { GelenSekmeKarti(e, it, ui.gelenSekmeler.size, Modifier.align(Alignment.BottomCenter)) { ui.gelenSekmeler.remove(it) } }
             ui.baglam?.let { BaglamMenusu(e, it) }
             ui.siteDenetimi?.let { (id, site) ->
                 y.sekmeler.firstOrNull { it.id == id }?.let { SiteDenetimi(e, it, site) }

@@ -1,6 +1,15 @@
 package com.erkanoz.gezer.esitleme
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.erkanoz.gezer.MainActivity
+import com.erkanoz.gezer.R
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -71,8 +80,10 @@ class Esitleme(private val app: GezerApp) {
     /** Açık (gizli olmayan) sekmeler; etkinlik verir, ana iş parçacığında çağrılır. */
     var sekmeKaynagi: (() -> List<SekmeRef>)? = null
 
-    /** Yeni paylaşım gelince (ana iş parçacığında): gönderenin adı ve başlık. */
+    /** Yeni paylaşım gelince (ana iş parçacığında, uygulama öndeyken). Arka planda sekme/bağlantı sistem bildirimi olur. */
     var gelince: ((Paylasim) -> Unit)? = null
+
+    @Volatile private var ondeMi = false
 
     val motor = EsitlemeMotoru(
         File(app.filesDir, "esitleme.json"),
@@ -94,6 +105,7 @@ class Esitleme(private val app: GezerApp) {
 
     /** Uygulama öne gelince başlar, arka plana geçince durur (arka planda WorkManager). */
     fun onde(acik: Boolean) {
+        ondeMi = acik
         if (!acik) { dongu?.cancel(); dongu = null; sekmeleriAl(); if (motor.aktif) kapsam.launch { tur() }; return }
         if (dongu?.isActive == true) return
         dongu = kapsam.launch {
@@ -117,9 +129,33 @@ class Esitleme(private val app: GezerApp) {
         val once = motor.paylasimlar.firstOrNull()?.id
         val oldu = withContext(Dispatchers.IO) { motor.esitle() }
         val gelen = motor.paylasimlar.takeWhile { it.id != once }.filter { it.gonderenId.isNotEmpty() }
-        if (gelen.isNotEmpty()) withContext(Dispatchers.Main) { gelince?.invoke(gelen.first()) }
+        if (gelen.isNotEmpty()) withContext(Dispatchers.Main) {
+            val g = gelince
+            if (ondeMi && g != null) gelen.reversed().forEach(g)
+            else gelen.filter { it.adres.isNotEmpty() }.forEach { bildirimGoster(it) }
+        }
         zamanla()
         return oldu
+    }
+
+    /** "<cihaz> cihazından: <başlık>"; dokununca adres Gezer'de yeni sekmede açılır. */
+    private fun bildirimGoster(p: Paylasim) {
+        val nm = NotificationManagerCompat.from(app)
+        if (!nm.areNotificationsEnabled()) return
+        app.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(KANAL, "Diğer cihazlardan gelenler", NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = "Öteki cihazdan gönderilen sekme ve bağlantılar" })
+        val no = p.id.hashCode()
+        val niyet = Intent(Intent.ACTION_VIEW, Uri.parse(p.adres)).setClass(app, MainActivity::class.java)
+            .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, app.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val b = NotificationCompat.Builder(app, KANAL).setSmallIcon(R.drawable.ic_pusula)
+            .setContentTitle("${p.gonderen} cihazından")
+            .setContentText(p.baslik.ifBlank { p.adres })
+            .setSubText(p.adres.substringAfter("://").substringBefore('/'))
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(app, no, niyet, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        runCatching { nm.notify(no, b.build()) }
     }
 
     fun simdi() { kapsam.launch { tur() } }
@@ -162,6 +198,7 @@ class Esitleme(private val app: GezerApp) {
 
     companion object {
         const val IS_ADI = "gezer-esitleme"
+        const val KANAL = "esitleme-gelen"
     }
 }
 
